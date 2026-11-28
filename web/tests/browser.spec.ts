@@ -86,6 +86,29 @@ test('mobile navigation, mission shell and PWA manifest', async ({ page }, info)
     expect((await (await page.request.get('/manifest.webmanifest')).json()).display).toBe('standalone');
 });
 
+test('thread menus fit the conversation on a phone and beside a details pane', async ({ page }) => {
+    const thread = await page.request.post('/api/thread.create', {
+        data: { mission, title: 'Release planning, verification, deployment and repository handover' },
+    });
+    expect(thread.ok()).toBeTruthy();
+    await page.goto('/#thread/' + (await thread.json()).id);
+    const conversation = page.locator('.conversation');
+    for (const width of [800, 320]) {
+        await page.setViewportSize({ width, height: 640 });
+        if (width === 800) await page.getByRole('button', { name: 'Mission details', exact: true }).click();
+        const external = conversation.getByRole('button', { name: /External sessions/ });
+        await external.click();
+        const menu = conversation.locator('.popover');
+        await expect(menu).toBeVisible();
+        const bounds = (await conversation.boundingBox())!;
+        const popup = (await menu.boundingBox())!;
+        expect(popup.x).toBeGreaterThanOrEqual(bounds.x);
+        expect(popup.x + popup.width).toBeLessThanOrEqual(bounds.x + bounds.width);
+        await external.click();
+        if (width === 800) await page.getByRole('button', { name: 'Close details' }).click();
+    }
+});
+
 test('agent pane streams the run, accepts a queued answer and steers the same invocation', async ({
     page,
 }, info) => {

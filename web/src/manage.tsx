@@ -21,7 +21,19 @@ import {
     Webhook,
     X,
 } from 'lucide-react';
-import { api, Avatar, Body, choice, Data, Form, IconButton, options, required, Section } from './ui';
+import {
+    api,
+    Avatar,
+    Body,
+    choice,
+    Data,
+    EmptyState,
+    Form,
+    IconButton,
+    options,
+    required,
+    Section,
+} from './ui';
 
 const skillFields = [
     required('name', 'Skill name'),
@@ -156,7 +168,7 @@ export function Manage({ page, data, edit, act, user, revision, refresh, exit }:
     }
     if (page === 'Settings')
         return (
-            <div className="page">
+            <div className="page settings-page">
                 <h1>Settings</h1>
                 <GitConnections revision={revision} edit={edit} />
                 {(user.owner || user.admin) && <GitRoutes edit={edit} revision={revision} />}
@@ -395,7 +407,7 @@ export function Manage({ page, data, edit, act, user, revision, refresh, exit }:
     const icon = page === 'Agents' ? <Bot /> : page === 'Skills' ? <Library /> : <Webhook />;
     return (
         <div className="management">
-            <main className="page">
+            <section className="page">
                 <div className="page-title">
                     <h1>{page}</h1>
                     <div className="button-wrap">
@@ -465,17 +477,15 @@ export function Manage({ page, data, edit, act, user, revision, refresh, exit }:
                         </button>
                     ))}
                     {!rows.length && (
-                        <div className="empty">
-                            <span className="empty-icon">{icon}</span>
-                            <h3>No {page.toLowerCase()} yet</h3>
+                        <EmptyState icon={icon} title={`No ${page.toLowerCase()} yet`}>
                             <button onClick={add}>
                                 Create{' '}
                                 {page === 'Agents' ? 'an agent' : page === 'Skills' ? 'a skill' : 'a routine'}
                             </button>
-                        </div>
+                        </EmptyState>
                     )}
                 </div>
-            </main>
+            </section>
             {selected && details?.id === selected && (
                 <aside className="side-pane">
                     <header className="pane-head">

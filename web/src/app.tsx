@@ -10,7 +10,6 @@ import {
     Check,
     ChevronDown,
     ChevronRight,
-    CircleDot,
     Command,
     Flag,
     Folder,
@@ -39,6 +38,7 @@ import {
     Brand,
     choice,
     Editor,
+    EmptyState,
     Form,
     IconButton,
     Modal,
@@ -143,11 +143,7 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
             setForm(history.state?.rallyForm || null);
             if (address === lastAddress) return;
             lastAddress = address;
-            const [kind, key, _, rid] = address
-                .slice(1)
-                .split('?')[0]
-                .split('/')
-                .map(decodeURIComponent);
+            const [kind, key, _, rid] = address.slice(1).split('?')[0].split('/').map(decodeURIComponent);
             setSidebar(false);
             setDetails(false);
             setRun(rid || '');
@@ -253,7 +249,7 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
         const from = location.hash.split('?')[0] || '#' + page;
         history.pushState({ rallyForm: next }, '', from + '?form=' + encodeURIComponent(next.op!));
         setSidebar(false);
-        setForm(next);
+        window.dispatchEvent(new HashChangeEvent('hashchange'));
     };
     const newTopic = () =>
         openForm({
@@ -330,6 +326,7 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
                         <button
                             key={name}
                             className={'nav-row ' + (page === name ? 'selected' : '')}
+                            aria-current={page === name ? 'page' : undefined}
                             onClick={() => nav(name)}
                         >
                             <Icon />
@@ -457,13 +454,9 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
                                 </button>
                             </div>
                             {!all.missions.length && (
-                                <div className="empty">
-                                    <span className="empty-icon">
-                                        <Flag />
-                                    </span>
-                                    <h3>No missions yet</h3>
+                                <EmptyState icon={<Flag />} title="No missions yet">
                                     <button onClick={() => newMission()}>Create your first mission</button>
-                                </div>
+                                </EmptyState>
                             )}
                             {all.topics.map((top: any) => {
                                 const missions = all.missions.filter((m: any) => m.topic === top.slug);
@@ -481,21 +474,28 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
                                                 <Plus />
                                             </IconButton>
                                         </header>
-                                        {missions.map((m: any) => (
-                                            <button
-                                                className="mission-record"
-                                                key={m.id}
-                                                onClick={() => selectMission(m.id)}
-                                            >
-                                                <CircleDot />
-                                                <code>{m.id.toUpperCase()}</code>
-                                                <span>{m.title}</span>
-                                                <small className="record-status">
-                                                    {all.statuses.find((s: any) => s.id === m.status)?.name}
-                                                </small>
-                                                <ChevronRight />
-                                            </button>
-                                        ))}
+                                        {missions.map((m: any) => {
+                                            const status = all.statuses.find((s: any) => s.id === m.status);
+                                            return (
+                                                <button
+                                                    className="mission-record"
+                                                    key={m.id}
+                                                    onClick={() => selectMission(m.id)}
+                                                >
+                                                    <span className="record-label">
+                                                        <strong>{m.title}</strong>
+                                                        <code>{m.id.toUpperCase()}</code>
+                                                    </span>
+                                                    {status && (
+                                                        <span className="record-status">
+                                                            <i className={'status-dot ' + status.color} />
+                                                            {status.name}
+                                                        </span>
+                                                    )}
+                                                    <ChevronRight />
+                                                </button>
+                                            );
+                                        })}
                                     </section>
                                 );
                             })}
@@ -510,33 +510,31 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
                                 </button>
                             </div>
                             {!all.inbox.length && (
-                                <div className="empty">
-                                    <span className="empty-icon">
-                                        <Inbox />
-                                    </span>
-                                    <h3>You’re all caught up</h3>
+                                <EmptyState icon={<Inbox />} title="You’re all caught up">
                                     <p>Mentions, agent questions and results appear here.</p>
-                                </div>
+                                </EmptyState>
                             )}
-                            {all.inbox.map((n: any) => (
-                                <button
-                                    className={'inbox-row ' + (n.seen ? '' : 'unread')}
-                                    key={n.id}
-                                    onClick={() => {
-                                        act('inbox.read', { id: String(n.id) });
-                                        nav('thread/' + n.thread + (n.run ? '/run/' + n.run : ''));
-                                    }}
-                                >
-                                    <Bell />
-                                    <span>
-                                        <b>{n.summary}</b>
-                                        <small>
-                                            #{n.mission} · {n.title}
-                                        </small>
-                                    </span>
-                                    <time>{new Date(n.created).toLocaleDateString()}</time>
-                                </button>
-                            ))}
+                            <div className="inbox-list">
+                                {all.inbox.map((n: any) => (
+                                    <button
+                                        className={'inbox-row ' + (n.seen ? '' : 'unread')}
+                                        key={n.id}
+                                        onClick={() => {
+                                            act('inbox.read', { id: String(n.id) });
+                                            nav('thread/' + n.thread + (n.run ? '/run/' + n.run : ''));
+                                        }}
+                                    >
+                                        <Bell />
+                                        <span>
+                                            <b>{n.summary}</b>
+                                            <small>
+                                                #{n.mission} · {n.title}
+                                            </small>
+                                        </span>
+                                        <time>{new Date(n.created).toLocaleDateString()}</time>
+                                    </button>
+                                ))}
+                            </div>
                         </section>
                     ) : page === 'Mission' ? (
                         <div className="page muted">Loading mission…</div>
@@ -603,7 +601,7 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
                             </select>
                         </label>
                     </div>
-                    <div className="results">
+                    <div className="results" aria-busy={!!q.trim() && searching}>
                         {all.missions
                             .filter(
                                 (m: any) =>
@@ -650,6 +648,7 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
                                 </div>
                             </button>
                         ))}
+                        {q.trim() && searching && <p role="status">Searching…</p>}
                         {q && !hits.length && !searching && <p>No matching messages.</p>}
                     </div>
                 </Modal>

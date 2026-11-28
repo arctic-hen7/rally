@@ -14,6 +14,7 @@ function DevelopmentApp() {
             <Suspense fallback={null}>
                 <Feedback
                     appName="Rally"
+                    className="review-toolbar"
                     useHashLocation
                     portalContainer={dialog}
                     enableKeyboardShortcuts={false}

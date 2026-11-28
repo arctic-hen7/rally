@@ -143,6 +143,7 @@ export function Modal({ title, onClose, onDialog, children, wide = false }: any)
     return (
         <dialog
             ref={ref}
+            aria-label={title}
             className={wide ? 'dialog wide' : 'dialog'}
             onCancel={onClose}
             onClick={(e) => {
@@ -513,6 +514,26 @@ export function Auth({ done }: { done: () => void }) {
         </main>
     );
 }
+export function EmptyState({
+    icon,
+    title,
+    children,
+}: {
+    icon: React.ReactNode;
+    title: string;
+    children?: React.ReactNode;
+}) {
+    return (
+        <div className="empty">
+            <span className="empty-icon" aria-hidden="true">
+                {icon}
+            </span>
+            <h3>{title}</h3>
+            {children}
+        </div>
+    );
+}
+
 export function Section({ title, children, action }: any) {
     return (
         <section className="detail-section">

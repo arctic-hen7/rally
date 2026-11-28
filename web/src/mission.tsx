@@ -13,7 +13,7 @@ import {
     ChevronRight,
     Circle,
     CircleDot,
-    Ellipsis,
+    PencilLine,
     ExternalLink,
     Flag,
     GitBranch,
@@ -35,7 +35,19 @@ import {
     Users,
     X,
 } from 'lucide-react';
-import { api, Avatar, Body, choice, Data, Form, IconButton, options, required, Section } from './ui';
+import {
+    api,
+    Avatar,
+    Body,
+    choice,
+    Data,
+    EmptyState,
+    Form,
+    IconButton,
+    options,
+    required,
+    Section,
+} from './ui';
 import { Working } from './work';
 
 export function Mission({
@@ -299,7 +311,7 @@ export function Mission({
                                     })
                                 }
                             >
-                                <Ellipsis />
+                                <PencilLine />
                             </IconButton>
                         </div>
                     </div>
@@ -352,6 +364,7 @@ export function Mission({
                     <div className="popover-anchor">
                         <button
                             className="tab active"
+                            aria-expanded={threads}
                             aria-label={t.thread.title}
                             aria-description={t.thread.kind === 'main' ? 'Default thread' : undefined}
                             onClick={() => {
@@ -360,7 +373,7 @@ export function Mission({
                             }}
                         >
                             <MessageSquare />
-                            {t.thread.title}
+                            <span className="tab-label">{t.thread.title}</span>
                             {t.thread.kind === 'main' && (
                                 <Star className="default-star">
                                     <title>Default thread</title>
@@ -407,13 +420,15 @@ export function Mission({
                     <div className="popover-anchor">
                         <button
                             className="tab"
+                            aria-expanded={external}
                             onClick={() => {
                                 setExternal(!external);
                                 setThreads(false);
                             }}
                         >
                             <Terminal />
-                            External sessions <span className="count">{ext.length}</span>
+                            <span className="tab-label">External sessions</span>
+                            <span className="count">{ext.length}</span>
                         </button>
                         {external && (
                             <div className="popover">
@@ -462,13 +477,9 @@ export function Mission({
                 </div>
                 <div className="timeline" ref={scroll}>
                     {!t.messages.length ? (
-                        <div className="empty thread-empty">
-                            <span className="empty-icon">
-                                <MessageSquare />
-                            </span>
-                            <h3>Start the conversation</h3>
+                        <EmptyState icon={<MessageSquare />} title="Start the conversation">
                             <p>Send a message or mention an agent in this mission.</p>
-                        </div>
+                        </EmptyState>
                     ) : (
                         t.messages.map((msg: any, i: number) => {
                             const day = new Date(msg.created).toLocaleDateString(undefined, {
@@ -529,98 +540,104 @@ export function Mission({
                 </div>
                 {t.thread.kind !== 'external' && (
                     <div className="composer-wrap">
-                        {active
-                            .filter((r: any) => !t.messages.some((msg: any) => msg.id === r.trigger))
-                            .map((r: any) => (
-                                <button key={r.id} onClick={() => setRun(r.id)}>
-                                    <Activity />
-                                    {r.agent_name || r.name || 'Agent'} is working
-                                </button>
+                        <div className="composer-notices">
+                            {active
+                                .filter((r: any) => !t.messages.some((msg: any) => msg.id === r.trigger))
+                                .map((r: any) => (
+                                    <button key={r.id} onClick={() => setRun(r.id)}>
+                                        <Activity />
+                                        {r.agent_name || r.name || 'Agent'} is working
+                                    </button>
+                                ))}
+                            {(m.git_requests || []).map((remote: string) => (
+                                <div className="notice git-request" key={remote}>
+                                    <span>
+                                        Git read access requested for <b>{remote}</b>{' '}
+                                        <TransportLabel url={remote} />
+                                    </span>
+                                    <details className="git-help">
+                                        <summary
+                                            title={gitRequestHelp}
+                                            aria-label="About this repository request"
+                                        >
+                                            <Info />
+                                        </summary>
+                                        <span>{gitRequestHelp}</span>
+                                    </details>
+                                    <button onClick={() => attach(remote)}>Add to mission (read-only)</button>
+                                    <button onClick={() => act('repo.dismiss', { mission: m.id, remote })}>
+                                        Dismiss
+                                    </button>
+                                </div>
                             ))}
-                        {(m.git_requests || []).map((remote: string) => (
-                            <div className="notice git-request" key={remote}>
-                                <span>
-                                    Git read access requested for <b>{remote}</b>{' '}
-                                    <TransportLabel url={remote} />
-                                </span>
-                                <details className="git-help">
-                                    <summary
-                                        title={gitRequestHelp}
-                                        aria-label="About this repository request"
-                                    >
-                                        <Info />
-                                    </summary>
-                                    <span>{gitRequestHelp}</span>
-                                </details>
-                                <button onClick={() => attach(remote)}>Add to mission (read-only)</button>
-                                <button onClick={() => act('repo.dismiss', { mission: m.id, remote })}>
-                                    Dismiss
-                                </button>
-                            </div>
-                        ))}
-                        {[...m.repos, ...readOnlyRepos]
-                            .filter((r: any) => r.needs_transfer)
-                            .map((r: any) => (
+                            {[...m.repos, ...readOnlyRepos]
+                                .filter((r: any) => r.needs_transfer)
+                                .map((r: any) => (
+                                    <div className="notice warning" key={r.name}>
+                                        <GitBranch />
+                                        <span>
+                                            Hosted Git access paused for{' '}
+                                            <b>{r.read_only ? r.remote : r.name}</b>.
+                                        </span>
+                                        <button onClick={() => takeOver(r)}>Take over</button>
+                                    </div>
+                                ))}
+                            {conflicts.map((r: any) => (
                                 <div className="notice warning" key={r.name}>
                                     <GitBranch />
                                     <span>
-                                        Hosted Git access paused for <b>{r.read_only ? r.remote : r.name}</b>.
+                                        <b>{r.name}</b> · {r.status.state}
                                     </span>
-                                    <button onClick={() => takeOver(r)}>Take over</button>
+                                    <button onClick={() => act('repo.sync', { mission: m.id })}>
+                                        Refresh
+                                    </button>
+                                    {(r.status.dirty || r.status.state === 'diverged') &&
+                                        r.status.state !== 'unresolved merge' && (
+                                            <button onClick={() => wip(r, true)}>Commit to WIP branch</button>
+                                        )}
                                 </div>
                             ))}
-                        {conflicts.map((r: any) => (
-                            <div className="notice warning" key={r.name}>
-                                <GitBranch />
-                                <span>
-                                    <b>{r.name}</b> · {r.status.state}
-                                </span>
-                                <button onClick={() => act('repo.sync', { mission: m.id })}>Refresh</button>
-                                {(r.status.dirty || r.status.state === 'diverged') &&
-                                    r.status.state !== 'unresolved merge' && (
-                                        <button onClick={() => wip(r, true)}>Commit to WIP branch</button>
-                                    )}
-                            </div>
-                        ))}
-                        {fresh.length > 0 && (
-                            <div className="notice">
-                                <Users />
-                                <span>
-                                    Give {fresh.map((x: any) => x.name).join(', ')} access to the entire
-                                    mission history?
-                                    {fresh.some((x: any) => x.private) &&
-                                        ' Everyone in this mission will also be able to use the invited private agent and any secrets the agent has.'}
-                                </span>
-                                <button onClick={() => setConfirm(true)}>
-                                    {confirm ? 'Approved' : 'Approve'}
-                                </button>
-                            </div>
-                        )}
-                        {addedAgent && (
-                            <div className="notice">
-                                This thread will include multiple agents. You can also start a separate
-                                thread.
-                            </div>
-                        )}
-                        {links.length > 0 && (
-                            <div className="notice">
-                                Referenced context can be shared with all current and future mission members.
-                            </div>
-                        )}
-                        {blocked && (
-                            <div className="notice">
-                                Your agent is working. Mention it to steer or{' '}
-                                <button onClick={() => showRun(active[0].id)}>open activity</button>.
-                            </div>
-                        )}
-                        {addressed.some((p: any) => active.some((r: any) => r.agent === p.id)) && (
-                            <div className="notice">This message will steer the active run.</div>
-                        )}
-                        {error && (
-                            <p role="alert" className="error">
-                                {error}
-                            </p>
-                        )}
+                            {fresh.length > 0 && (
+                                <div className="notice">
+                                    <Users />
+                                    <span>
+                                        Give {fresh.map((x: any) => x.name).join(', ')} access to the entire
+                                        mission history?
+                                        {fresh.some((x: any) => x.private) &&
+                                            ' Everyone in this mission will also be able to use the invited private agent and any secrets the agent has.'}
+                                    </span>
+                                    <button onClick={() => setConfirm(true)}>
+                                        {confirm ? 'Approved' : 'Approve'}
+                                    </button>
+                                </div>
+                            )}
+                            {addedAgent && (
+                                <div className="notice">
+                                    This thread will include multiple agents. You can also start a separate
+                                    thread.
+                                </div>
+                            )}
+                            {links.length > 0 && (
+                                <div className="notice">
+                                    Referenced context can be shared with all current and future mission
+                                    members.
+                                </div>
+                            )}
+                            {blocked && (
+                                <div className="notice">
+                                    Your agent is working. Mention it to steer or{' '}
+                                    <button onClick={() => showRun(active[0].id)}>open activity</button>.
+                                </div>
+                            )}
+                            {addressed.some((p: any) => active.some((r: any) => r.agent === p.id)) && (
+                                <div className="notice">This message will steer the active run.</div>
+                            )}
+                            {error && (
+                                <p role="alert" className="error">
+                                    {error}
+                                </p>
+                            )}
+                        </div>
                         <div className="composer">
                             {candidates.length > 0 && (
                                 <div className="suggest">
