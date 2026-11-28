@@ -1,10 +1,32 @@
 # Develop and verify Rally
 
-The Cargo workspace builds the `rally-cli` package at the repository root and the private `rally-server` package in `src/server/`. The server entry point is `src/server/main.rs`. Its API, schema, Git reconciliation, workers and scheduler live alongside it. The CLI uses the same HTTP endpoints from `src/client/`. The web client is a React app built by Bun in `web/`.
+The Cargo workspace builds the `rally-cli` package at the repository root and the private `rally-server` package in `src/server/`. The web client is a Vite and React app in `web/`.
 
 ## Run from a checkout
 
-The root `compose.yml` builds the server from source and mounts `./runtime` to build local worker images. Use it for development and integration tests. The separate `examples/compose.yml` is the deployment template packaged with each release.
+Install stable Rust, Bun, just, Git, OpenSSL and rootless Podman with pasta on Linux. Rust builds need pkg-config and the OpenSSL and libcurl development packages. From the checkout, prepare the database, web dependencies, worker image and Codex login once.
+
+```sh
+just dev-setup
+```
+
+Start the backend and frontend in separate terminals.
+
+```sh
+just dev-backend
+```
+
+```sh
+just dev-frontend
+```
+
+Open **http://127.0.0.1:5173** and use the code in `.rally-dev/bootstrap-secret` to create the first owner. Vite hot-reloads frontend edits. Restart `just dev-backend` when you want to rebuild Rust changes. Run CLI commands with `just dev-cli`, for example `just dev-cli whoami`. Rebuild the worker image with `just dev-image`.
+
+PostgreSQL runs in the `rally-dev-db` Podman container on `127.0.0.1:5433` and persists in a volume of the same name. Stop it with `just dev-db-stop`. The next `just dev-backend` starts it again. Override `RALLY_DEV_DB_CONTAINER` and `RALLY_DEV_DB_PORT` to run a separate database. The backend port defaults to `8788` and can be set with `RALLY_DEV_PORT`. For a custom provider, see the [installation guide](installation.md).
+
+## Exercise the packaged stack
+
+The root `compose.yml` builds the server from source for testing the complete stack. The separate `examples/compose.yml` is the deployment template packaged with each release.
 
 ```sh
 systemctl --user start podman.socket
@@ -31,7 +53,7 @@ RALLY_TEST_BROWSER=1 python3 tests/integration.py
 
 Supply the appropriate credentials for your test database. The browser runner uses the same environment and cache as the Playwright install command. The server and CLI fixtures use a temporary home. With system Chromium, set `CHROMIUM_PATH` to the executable. Browser screenshots and failed traces are under `web/test-results/`. The integration suite creates a randomly named database and temporary workspace, runs the real binaries, then drops that database. It exercises signed OIDC, local membership, harness messages and recovery, Git divergence, two contributor identities on a disposable HTTPS forge, delegated push and takeover, silent routine dispatch, skill sync and reconnection, external hooks, search and cron/webhook routines. A deterministic protocol peer lets CI test dispatch and steering without provider credentials.
 
-For local development serve `web/dist` with the server after building the app. The server reads `DATABASE_URL`, `RALLY_DATA`, `RALLY_BOOTSTRAP_SECRET` and optionally `RALLY_WEB_DIR`. `RALLY_ENGINE=local` executes commands directly as the server's OS user. Reserve that setting for development fixtures on a trusted machine. The deployment uses rootless Podman.
+The production build outputs `web/dist`, which the Rust server serves directly. The server reads `DATABASE_URL`, `RALLY_DATA`, `RALLY_BOOTSTRAP_SECRET` and optionally `RALLY_WEB_DIR`. `RALLY_ENGINE=local` executes commands directly as the server's OS user. Reserve that setting for development fixtures on a trusted machine. The deployment uses rootless Podman.
 
 ## Exercise real worker containers
 

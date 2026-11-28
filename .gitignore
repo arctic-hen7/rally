@@ -10,5 +10,6 @@ __pycache__/
 /data/
 
 /.rally-data/
+/.rally-dev/
 /artifacts/
 /test.env

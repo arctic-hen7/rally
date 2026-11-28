@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { createRoot } from 'react-dom/client';
 import {
     Activity,
     ArrowLeft,
@@ -62,7 +61,7 @@ const empty = {
     groups: [],
     inbox: [],
 };
-function App() {
+export default function App() {
     const [me, setMe] = useState<any>(undefined),
         [all, setAll] = useState<any>(empty),
         [page, setPage] = useState('Missions'),
@@ -658,4 +657,3 @@ function App() {
         </div>
     );
 }
-createRoot(document.getElementById('root')!).render(<App />);

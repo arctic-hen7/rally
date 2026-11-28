@@ -63,10 +63,11 @@ pub async fn prepare_image() -> Result<()> {
     let mode = var("RALLY_RUNTIME_MODE", "build");
     let mut cmd = engine();
     match mode.as_str() {
-        "pull" => {
+        "existing" | "pull" => {
             let cached = engine().args(["image", "exists", &image]).status().await?;
             match cached.code() {
                 Some(0) => return Ok(()),
+                Some(1) if mode == "existing" => bail!("Runtime image {image} is missing locally"),
                 Some(1) => {
                     cmd.args(["pull", &image]);
                 }
@@ -84,7 +85,7 @@ pub async fn prepare_image() -> Result<()> {
                 &context,
             ]);
         }
-        _ => bail!("RALLY_RUNTIME_MODE must be pull or build"),
+        _ => bail!("RALLY_RUNTIME_MODE must be build, pull or existing"),
     }
     if !cmd.status().await?.success() {
         bail!("Failed to {mode} Rally runtime image {image}");

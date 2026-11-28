@@ -46,4 +46,22 @@ rally search 'why did we choose this approach?'
 - [Agents, skills, containers, and routines](docs/agents.md)
 - [Development and integration tests](docs/development.md)
 
+## Development
+
+To develop Rally, make sure you have [`just`] installed, then run:
+
+```sh
+just dev-setup
+
+# To run backend (manually reload):
+just dev-backend
+
+# To run frontend (auto hot reloads):
+just dev-frontend
+```
+
+Running the backend will start a Postgres container, you can stop this (without losing data) with `just db-stop`.
+
+## License
+
 Rally is dual-licensed under the [MIT licence](LICENSE-MIT) or [Apache Licence 2.0](LICENSE-APACHE), at your option.
