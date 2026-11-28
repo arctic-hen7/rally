@@ -60,6 +60,8 @@ just dev-backend
 just dev-frontend
 ```
 
+Note that `just dev-setup` will build the Rally runtime image (heavy) and will request a Codex login to power the underlying agent harness. This is used within the Rally runtime to run agents as called through Rally while you develop, not for anything else.
+
 Running the backend will start a Postgres container, you can stop this (without losing data) with `just db-stop`.
 
 ## License
