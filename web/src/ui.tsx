@@ -133,11 +133,13 @@ export function IconButton({ title, children, onClick, disabled = false }: any) 
         </button>
     );
 }
-export function Modal({ title, onClose, children, wide = false }: any) {
+export function Modal({ title, onClose, onDialog, children, wide = false }: any) {
     const ref = useRef<HTMLDialogElement>(null);
     useEffect(() => {
         ref.current?.showModal();
-    }, []);
+        onDialog?.(ref.current);
+        return () => onDialog?.(null);
+    }, [onDialog]);
     return (
         <dialog
             ref={ref}

@@ -61,7 +61,7 @@ const empty = {
     groups: [],
     inbox: [],
 };
-export default function App() {
+export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement | null) => void }) {
     const [me, setMe] = useState<any>(undefined),
         [all, setAll] = useState<any>(empty),
         [page, setPage] = useState('Missions'),
@@ -580,7 +580,7 @@ export default function App() {
                 )}
             </main>
             {search && (
-                <Modal title="Search" wide onClose={() => setSearch(false)}>
+                <Modal title="Search" wide onDialog={onDialog} onClose={() => setSearch(false)}>
                     <div className="search-box">
                         <Search />
                         <input
