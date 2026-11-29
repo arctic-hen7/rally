@@ -3,7 +3,7 @@ import { GitAccess } from './git-connections';
 import { RepositoryEditor, TriggerEditor } from './triggers';
 import { MarkdownField } from './markdown-editor';
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowUpRight, Check, ChevronDown, Copy, LoaderCircle, X } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, Check, ChevronDown, Copy, Info, LoaderCircle, X } from 'lucide-react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
@@ -413,6 +413,60 @@ export function Editor({
         </section>
     );
 }
+function BootstrapSecretField() {
+    const [hint, setHint] = useState<'preview' | 'pinned' | null>(null);
+    const open = hint !== null;
+    useEffect(() => {
+        if (!open) return;
+        const dismiss = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') setHint(null);
+        };
+        document.addEventListener('keydown', dismiss);
+        return () => document.removeEventListener('keydown', dismiss);
+    }, [open]);
+    return (
+        <div className="auth-secret-field">
+            <div className="field-caption">
+                <label htmlFor="bootstrap-secret">Server bootstrap secret</label>
+                <span
+                    onPointerEnter={(event) => {
+                        if (event.pointerType === 'mouse') setHint((current) => current ?? 'preview');
+                    }}
+                    onPointerLeave={() => setHint((current) => (current === 'preview' ? null : current))}
+                >
+                    <button
+                        type="button"
+                        className="icon-button field-help"
+                        aria-label="Where to find the server bootstrap secret"
+                        aria-describedby="bootstrap-secret-help"
+                        onFocus={(event) => {
+                            if (event.currentTarget.matches(':focus-visible')) setHint('preview');
+                        }}
+                        onBlur={() => setHint(null)}
+                        onClick={(event) => {
+                            event.currentTarget.focus();
+                            setHint((current) => (current === 'pinned' ? null : 'pinned'));
+                        }}
+                    >
+                        <Info />
+                    </button>
+                    <span id="bootstrap-secret-help" className="field-tooltip" role="tooltip" hidden={!open}>
+                        Enter the value of <code>RALLY_BOOTSTRAP_SECRET</code>, the environment variable set
+                        when your Rally server started.
+                    </span>
+                </span>
+            </div>
+            <input
+                id="bootstrap-secret"
+                aria-describedby="bootstrap-secret-help"
+                name="code"
+                type="password"
+                required
+            />
+        </div>
+    );
+}
+
 export function Auth({ done }: { done: () => void }) {
     const [status, setStatus] = useState<Data>({}),
         [mode, setMode] = useState('login'),
@@ -481,9 +535,10 @@ export function Auth({ done }: { done: () => void }) {
                             minLength={mode === 'login' ? 1 : 10}
                         />
                     </label>
-                    {mode !== 'login' && (
+                    {mode === 'bootstrap' && <BootstrapSecretField />}
+                    {mode === 'register' && (
                         <label>
-                            {mode === 'bootstrap' ? 'Server bootstrap secret' : 'Invitation code'}
+                            Invitation code
                             <input name="code" type="password" required />
                         </label>
                     )}
@@ -493,7 +548,13 @@ export function Auth({ done }: { done: () => void }) {
                         </p>
                     )}
                     <button className="primary" disabled={busy}>
-                        {busy ? 'Please wait…' : mode === 'login' ? 'Sign in' : 'Create account'}
+                        {busy
+                            ? 'Please wait…'
+                            : mode === 'bootstrap'
+                              ? 'Create admin account'
+                              : mode === 'login'
+                                ? 'Sign in'
+                                : 'Create account'}
                         <ArrowUpRight />
                     </button>
                 </form>

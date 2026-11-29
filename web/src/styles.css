@@ -1030,6 +1030,42 @@
 .auth-card .form {
     padding: 22px 0 12px;
 }
+.auth-secret-field {
+    display: grid;
+    gap: 5px;
+}
+.field-caption {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 3px;
+}
+.field-help {
+    width: 24px;
+    height: 24px;
+    min-height: 24px;
+    vertical-align: middle;
+}
+.field-tooltip {
+    position: absolute;
+    z-index: 1;
+    bottom: 100%;
+    left: 0;
+    max-width: min(32ch, 100%);
+    padding: 9px 12px;
+    border: 1px solid var(--control-border);
+    border-radius: var(--control-radius);
+    background: var(--raised);
+    color: var(--text);
+    box-shadow: 0 4px 14px #0004;
+    font-size: 13px;
+}
+@media (pointer: coarse) {
+    .field-help {
+        width: var(--control-size);
+        height: var(--control-size);
+    }
+}
 .auth-card > a {
     width: 100%;
 }
