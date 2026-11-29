@@ -429,6 +429,7 @@ function BootstrapSecretField() {
             <div className="field-caption">
                 <label htmlFor="bootstrap-secret">Server bootstrap secret</label>
                 <span
+                    className="field-help-trigger"
                     onPointerEnter={(event) => {
                         if (event.pointerType === 'mouse') setHint((current) => current ?? 'preview');
                     }}
@@ -450,7 +451,12 @@ function BootstrapSecretField() {
                     >
                         <Info />
                     </button>
-                    <span id="bootstrap-secret-help" className="field-tooltip" role="tooltip" hidden={!open}>
+                    <span
+                        id="bootstrap-secret-help"
+                        className="field-tooltip"
+                        role="tooltip"
+                        aria-hidden={!open}
+                    >
                         Enter the value of <code>RALLY_BOOTSTRAP_SECRET</code>, the environment variable set
                         when your Rally server started.
                     </span>

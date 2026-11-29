@@ -1035,22 +1035,40 @@
     gap: 5px;
 }
 .field-caption {
+    --help-size: 16px;
     position: relative;
     display: flex;
     align-items: center;
     gap: 3px;
 }
+.field-help-trigger {
+    display: flex;
+    margin-inline-start: auto;
+    pointer-events: none;
+}
 .field-help {
-    width: 24px;
-    height: 24px;
-    min-height: 24px;
-    vertical-align: middle;
+    width: var(--help-size);
+    height: var(--help-size);
+    min-height: 0;
+    padding: 0;
+    border-radius: 50%;
+    pointer-events: auto;
+    transition: color 120ms ease;
+}
+.field-help svg {
+    pointer-events: none;
+}
+button.field-help:enabled:is(:hover, :active) {
+    background-color: transparent;
+}
+.field-help:is(:focus-visible, :active) {
+    color: var(--text);
 }
 .field-tooltip {
     position: absolute;
     z-index: 1;
-    bottom: 100%;
-    left: 0;
+    bottom: calc(50% + var(--help-size) / 2);
+    inset-inline-end: 0;
     max-width: min(32ch, 100%);
     padding: 9px 12px;
     border: 1px solid var(--control-border);
@@ -1059,11 +1077,25 @@
     color: var(--text);
     box-shadow: 0 4px 14px #0004;
     font-size: 13px;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition:
+        opacity 125ms cubic-bezier(0.23, 1, 0.32, 1),
+        visibility 0s linear 125ms;
+}
+.field-tooltip[aria-hidden='false'] {
+    visibility: visible;
+    opacity: 1;
+    pointer-events: auto;
+    transition: opacity 180ms ease-in-out;
 }
 @media (pointer: coarse) {
+    .field-caption {
+        --help-size: var(--control-size);
+    }
     .field-help {
-        width: var(--control-size);
-        height: var(--control-size);
+        justify-content: flex-end;
     }
 }
 .auth-card > a {
