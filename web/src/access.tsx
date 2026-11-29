@@ -1,6 +1,17 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { Eye, EyeOff, KeyRound, LockKeyhole, Plus, X } from 'lucide-react';
-import { api, IconButton, Section } from './ui';
+import { api } from './api';
+import {
+    IconButton,
+    Actions,
+    Button,
+    Input,
+    Select,
+    Textarea,
+    CheckLabel,
+    FieldLabel,
+} from './components/controls';
+import { FieldError, Section, SettingRow, Notice } from './components/layout';
 
 export function ModelSettings() {
     const [model, setModel] = useState(''),
@@ -17,7 +28,7 @@ export function ModelSettings() {
     return (
         <Section title="Models">
             <form
-                className="form"
+                className="grid min-w-0 max-w-xl gap-3 [&>button]:justify-self-start"
                 onSubmit={async (e) => {
                     e.preventDefault();
                     try {
@@ -28,12 +39,12 @@ export function ModelSettings() {
                     }
                 }}
             >
-                <label>
+                <FieldLabel>
                     WIP summary model
-                    <input required value={model} onChange={(e) => setModel(e.target.value)} />
-                </label>
-                <button>Save model</button>
-                {provider?.error && <p role="alert">{provider.error}</p>}
+                    <Input required value={model} onChange={(e) => setModel(e.target.value)} />
+                </FieldLabel>
+                <Button type="submit">Save model</Button>
+                {provider?.error && <FieldError>{provider.error}</FieldError>}
                 {message && <small role="status">{message}</small>}
             </form>
         </Section>
@@ -93,7 +104,7 @@ export function SecretsPanel({ target, onAdded }: { target: string; onAdded?: ()
         <Section
             title="Secrets"
             action={
-                <button
+                <Button
                     aria-expanded={open}
                     onClick={() => {
                         setOpen(!open);
@@ -105,13 +116,13 @@ export function SecretsPanel({ target, onAdded }: { target: string; onAdded?: ()
                 >
                     <KeyRound />
                     {open ? 'Close' : 'Manage secrets'}
-                </button>
+                </Button>
             }
         >
             {open && (
                 <>
                     {Object.entries(entries).map(([key, s]) => (
-                        <div key={key} className="secret-row">
+                        <SettingRow key={key} className="secret-row justify-between">
                             <div>
                                 <code>{key}</code>
                                 <small>
@@ -128,56 +139,60 @@ export function SecretsPanel({ target, onAdded }: { target: string; onAdded?: ()
                                             : '••••••••'}
                                 </small>
                             </div>
-                            <button onClick={() => begin(key)}>
+                            <Button onClick={() => begin(key)}>
                                 {s.source === target ? 'Edit' : 'Override'}
-                            </button>
-                        </div>
+                            </Button>
+                        </SettingRow>
                     ))}
                     {editing === null ? (
-                        <button onClick={() => begin('')}>
+                        <Button onClick={() => begin('')}>
                             <Plus />
                             Add secret
-                        </button>
+                        </Button>
                     ) : (
                         <form
-                            className="form secret-edit"
+                            className="grid min-w-0 max-w-xl gap-3 [&>button]:justify-self-start"
                             onSubmit={(e) => {
                                 e.preventDefault();
                                 void apply(name, value);
                             }}
                         >
-                            <label>
+                            <FieldLabel>
                                 Environment variable
-                                <input
+                                <Input
                                     required
                                     readOnly={!!editing}
                                     pattern="[a-zA-Z_][a-zA-Z_0-9]*"
                                     value={name}
                                     onChange={(e) => setName(e.target.value)}
                                 />
-                            </label>
-                            <label>
+                            </FieldLabel>
+                            <FieldLabel>
                                 Secret value
                                 {revealed ? (
-                                    <textarea value={value} onChange={(e) => setValue(e.target.value)} />
+                                    <Textarea value={value} onChange={(e) => setValue(e.target.value)} />
                                 ) : (
-                                    <input
+                                    <Input
                                         type="password"
                                         autoComplete="new-password"
                                         value={value}
                                         onChange={(e) => setValue(e.target.value)}
                                     />
                                 )}
-                            </label>
-                            <div className="button-wrap">
-                                <button type="button" onClick={() => reveal(!revealed)}>
+                            </FieldLabel>
+                            <Actions>
+                                <Button type="button" onClick={() => reveal(!revealed)}>
                                     {revealed ? <EyeOff /> : <Eye />}
                                     {revealed ? 'Hide' : 'Reveal'}
-                                </button>
-                                <button className="primary" disabled={busy || (!editing && !!entries[name])}>
+                                </Button>
+                                <Button
+                                    type="submit"
+                                    tone="primary"
+                                    disabled={busy || (!editing && !!entries[name])}
+                                >
                                     Save secret
-                                </button>
-                                <button
+                                </Button>
+                                <Button
                                     type="button"
                                     onClick={() => {
                                         setEditing(null);
@@ -185,16 +200,16 @@ export function SecretsPanel({ target, onAdded }: { target: string; onAdded?: ()
                                     }}
                                 >
                                     Cancel
-                                </button>
+                                </Button>
                                 {editing && entries[editing]?.source === target && (
-                                    <button type="button" onClick={() => apply(editing, null)}>
+                                    <Button type="button" onClick={() => apply(editing, null)}>
                                         Delete secret
-                                    </button>
+                                    </Button>
                                 )}
-                            </div>
+                            </Actions>
                         </form>
                     )}
-                    {error && <p role="alert">{error}</p>}
+                    {error && <FieldError>{error}</FieldError>}
                 </>
             )}
         </Section>
@@ -248,7 +263,7 @@ export function ResourceAccess({
             <Section title="Access">
                 {access && (
                     <>
-                        <label className="check-field">
+                        <CheckLabel>
                             <input
                                 type="checkbox"
                                 checked={access.private}
@@ -258,24 +273,24 @@ export function ResourceAccess({
                                 }}
                             />
                             Make this {kind} private
-                        </label>
+                        </CheckLabel>
                         {widen && (
-                            <div className="notice">
+                            <Notice>
                                 <span>
                                     Everyone in the organisation will be able to use this agent, its attached
                                     private skills, and any secrets the agent has.
                                 </span>
-                                <button onClick={() => save({ private: false, confirm: true })}>
+                                <Button onClick={() => save({ private: false, confirm: true })}>
                                     Make organisation-wide
-                                </button>
-                                <button onClick={() => confirmWiden(false)}>Cancel</button>
-                            </div>
+                                </Button>
+                                <Button onClick={() => confirmWiden(false)}>Cancel</Button>
+                            </Notice>
                         )}
                         {access.private && (
                             <>
                                 <small>Invite people or groups to use this {kind} in new missions.</small>
                                 {access.invites.map((id: string) => (
-                                    <div className="setting-line" key={id}>
+                                    <SettingRow key={id}>
                                         {people.find((p: any) => p.id === id)?.name ?? id}
                                         <IconButton
                                             title="Remove invitation"
@@ -287,10 +302,10 @@ export function ResourceAccess({
                                         >
                                             <X />
                                         </IconButton>
-                                    </div>
+                                    </SettingRow>
                                 ))}
-                                <div className="button-wrap">
-                                    <select
+                                <Actions>
+                                    <Select
                                         aria-label="Invite person or group"
                                         value={principal}
                                         onChange={(e) => setPrincipal(e.target.value)}
@@ -303,8 +318,8 @@ export function ResourceAccess({
                                                     {p.name}
                                                 </option>
                                             ))}
-                                    </select>
-                                    <button
+                                    </Select>
+                                    <Button
                                         disabled={!principal}
                                         onClick={() => {
                                             void save({ invites: [...access.invites, principal] });
@@ -312,18 +327,18 @@ export function ResourceAccess({
                                         }}
                                     >
                                         Invite
-                                    </button>
-                                </div>
+                                    </Button>
+                                </Actions>
                             </>
                         )}
                         <h4>{kind === 'skill' ? 'Attached to' : 'Invited to'}</h4>
                         {access.targets.length ? (
                             access.targets.map((t: any) => (
-                                <div className="setting-line" key={t.id}>
+                                <SettingRow key={t.id}>
                                     <span>{t.name}</span>
                                     <small>{t.id}</small>
                                     {kind === 'skill' && (
-                                        <button
+                                        <Button
                                             onClick={async () => {
                                                 try {
                                                     await api('skill.detach', {
@@ -337,16 +352,16 @@ export function ResourceAccess({
                                             }}
                                         >
                                             Detach
-                                        </button>
+                                        </Button>
                                     )}
-                                </div>
+                                </SettingRow>
                             ))
                         ) : (
                             <small>No attachments yet</small>
                         )}
                     </>
                 )}
-                {error && <p role="alert">{error}</p>}
+                {error && <FieldError>{error}</FieldError>}
             </Section>
             <SecretsPanel
                 key={target}
@@ -356,14 +371,14 @@ export function ResourceAccess({
                 }}
             />
             {suggest && (
-                <div className="notice" role="status">
+                <Notice role="status">
                     <LockKeyhole />
                     <span>This {kind} contains secrets and is organisation-wide.</span>
-                    <button onClick={() => save({ private: true })}>Make private</button>
+                    <Button onClick={() => save({ private: true })}>Make private</Button>
                     <IconButton title="Dismiss" onClick={() => setSuggest(false)}>
                         <X />
                     </IconButton>
-                </div>
+                </Notice>
             )}
         </>
     );

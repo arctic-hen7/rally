@@ -1,7 +1,10 @@
+import { Actions, Button, RowButton, Select, CheckLabel, FieldLabel } from './components/controls';
 import { TransportLabel, TransportWarning } from './git-routing';
 import React, { useEffect, useState } from 'react';
 import { GitBranch, Plus } from 'lucide-react';
-import { api, Form, required, Section } from './ui';
+import { api } from './api';
+import { type Form, required } from './forms';
+import { FieldError, Section, FieldGroup } from './components/layout';
 
 type Connection = { id: string; name: string; username: string; origin: string };
 type Usage = { type: string; target: string; name: string };
@@ -55,11 +58,11 @@ export function GitAccess({
     const resolving = !!remote && !resolved;
     const matches = list.filter((c) => c.origin === origin);
     return (
-        <div className="editor-field">
+        <div className="grid min-w-0 gap-2 text-[13px] font-medium text-secondary">
             <TransportWarning url={resolved} credentials={!!connection} />
-            <label>
+            <FieldLabel>
                 Git connection
-                <select
+                <Select
                     required={pending || resolving}
                     value={pending || resolving ? '' : connection || 'anonymous'}
                     onChange={(e) => change(e.target.value === 'anonymous' ? '' : e.target.value, false)}
@@ -75,10 +78,10 @@ export function GitAccess({
                             {c.name} · {c.username}
                         </option>
                     ))}
-                </select>
-            </label>
+                </Select>
+            </FieldLabel>
             {share && connection && (
-                <label className="check-field">
+                <CheckLabel>
                     <input
                         type="checkbox"
                         required
@@ -87,12 +90,18 @@ export function GitAccess({
                     />
                     Allow current and future mission members and their hosted agents to{' '}
                     {readOnly ? 'fetch from' : 'fetch and push to'} this repository using my connection.
-                </label>
+                </CheckLabel>
             )}
             {remote && preview.source === remote && preview.error && (
-                <small role="alert">{preview.error}</small>
+                <small className="text-danger" role="alert">
+                    {preview.error}
+                </small>
             )}
-            {error && <small role="alert">{error}</small>}
+            {error && (
+                <small className="text-danger" role="alert">
+                    {error}
+                </small>
+            )}
         </div>
     );
 }
@@ -134,7 +143,7 @@ export function GitConnections({ revision, edit }: { revision: number; edit: (f:
         <Section
             title="Git connections"
             action={
-                <button
+                <Button
                     onClick={() =>
                         edit({
                             title: 'New Git connection',
@@ -151,25 +160,27 @@ export function GitConnections({ revision, edit }: { revision: number; edit: (f:
                 >
                     <Plus />
                     New connection
-                </button>
+                </Button>
             }
         >
             {list.length === 0 && <small>Connect a Git account to use private repositories.</small>}
             {list.map((c) => (
                 <React.Fragment key={c.id}>
-                    <button
+                    <RowButton
                         className="resource-row"
                         aria-expanded={selected === c.id}
                         onClick={() => select(selected === c.id ? '' : c.id)}
                     >
                         <GitBranch />
-                        {c.name}
-                        <small>
-                            {c.username} · {c.origin} <TransportLabel url={c.origin} />
-                        </small>
-                    </button>
+                        <span className="grid min-w-0 gap-0.5">
+                            <strong>{c.name}</strong>
+                            <small>
+                                {c.username} · {c.origin} <TransportLabel url={c.origin} />
+                            </small>
+                        </span>
+                    </RowButton>
                     {selected === c.id && (
-                        <div className="trigger-card">
+                        <FieldGroup>
                             <strong>Used by</strong>
                             {uses.length === 0 && <small>No attachments</small>}
                             {uses.map((u) => (
@@ -177,8 +188,8 @@ export function GitConnections({ revision, edit }: { revision: number; edit: (f:
                                     {u.type} · {u.name} <small>{u.target}</small>
                                 </div>
                             ))}
-                            <div className="button-wrap">
-                                <button
+                            <Actions>
+                                <Button
                                     onClick={() =>
                                         edit({
                                             title: 'Replace Git token',
@@ -189,8 +200,8 @@ export function GitConnections({ revision, edit }: { revision: number; edit: (f:
                                     }
                                 >
                                     Replace token
-                                </button>
-                                <button
+                                </Button>
+                                <Button
                                     onClick={() =>
                                         edit({
                                             title: 'Disconnect ' + c.name,
@@ -209,13 +220,13 @@ export function GitConnections({ revision, edit }: { revision: number; edit: (f:
                                     }
                                 >
                                     Disconnect
-                                </button>
-                            </div>
-                        </div>
+                                </Button>
+                            </Actions>
+                        </FieldGroup>
                     )}
                 </React.Fragment>
             ))}
-            {error && <p role="alert">{error}</p>}
+            {error && <FieldError>{error}</FieldError>}
         </Section>
     );
 }

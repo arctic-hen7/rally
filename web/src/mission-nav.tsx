@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import { RowButton } from './components/controls';
+import { useEffect, useState } from 'react';
 import { ChevronDown, ChevronRight, MessageSquare, Star, Terminal } from 'lucide-react';
-import { api } from './ui';
+import { api } from './api';
 
-type Thread = { id: string; kind: string; title: string };
+export type ThreadSummary = { id: string; kind: string; title: string };
 export function MissionNav({
     mission,
     active,
@@ -16,12 +17,12 @@ export function MissionNav({
     active: boolean;
     thread?: string;
     revision: number;
-    focusedThreads?: Thread[];
+    focusedThreads?: ThreadSummary[];
     openMission: (id: string) => void;
     openThread: (id: string) => void;
 }) {
     const [expanded, setExpanded] = useState(false);
-    const [loadedThreads, setThreads] = useState<Thread[]>([]);
+    const [loadedThreads, setThreads] = useState<ThreadSummary[]>([]);
     const [error, setError] = useState('');
     useEffect(() => {
         if (!expanded || focusedThreads) return;
@@ -47,9 +48,12 @@ export function MissionNav({
     ];
     return (
         <div className="mission-tree">
-            <div className={'tree-row' + (active ? ' selected' : '')}>
+            <div
+                data-active={active}
+                className="ms-2 flex min-w-0 items-center rounded-control text-secondary hover:bg-elevated data-[active=true]:bg-selection data-[active=true]:text-ink"
+            >
                 <button
-                    className="disclosure"
+                    className="grid size-6 shrink-0 place-items-center rounded-control text-muted hover:text-ink pointer-coarse:size-11 [&>svg]:size-3.5"
                     aria-expanded={expanded}
                     aria-label={'Show conversations in ' + mission.title}
                     onClick={() => setExpanded(!expanded)}
@@ -57,7 +61,7 @@ export function MissionNav({
                     {expanded ? <ChevronDown /> : <ChevronRight />}
                 </button>
                 <button
-                    className="tree-mission"
+                    className="flex min-w-0 flex-1 items-center justify-between gap-1.5 rounded-control py-1.5 pe-2 text-start text-[13px] pointer-coarse:min-h-11 [&>span]:truncate [&>code]:text-[10px] [&>code]:text-muted"
                     title={mission.title}
                     aria-current={active ? 'page' : undefined}
                     aria-label={mission.title}
@@ -68,8 +72,12 @@ export function MissionNav({
                 </button>
             </div>
             {expanded && (
-                <div className="tree-threads">
-                    {error && !focusedThreads && <small role="alert">{error}</small>}
+                <div className="my-1 ms-6 space-y-1 border-l border-line ps-2 [&_summary]:cursor-pointer [&_summary]:py-1 [&_summary]:text-xs [&_summary]:text-muted [&_summary_small]:ms-2 [&_button_span]:truncate [&_details>small]:px-2">
+                    {error && !focusedThreads && (
+                        <small className="text-danger" role="alert">
+                            {error}
+                        </small>
+                    )}
                     {groups.map(({ label, rows }) => (
                         <details key={label} open={label === 'Threads' || undefined}>
                             <summary>
@@ -77,9 +85,10 @@ export function MissionNav({
                                 <small>{rows.length}</small>
                             </summary>
                             {rows.map((t) => (
-                                <button
+                                <RowButton
                                     key={t.id}
-                                    className={active && thread === t.id ? 'selected' : ''}
+                                    compact
+                                    aria-current={active && thread === t.id ? 'page' : undefined}
                                     onClick={() => openThread(t.id)}
                                     title={t.title}
                                 >
@@ -91,7 +100,7 @@ export function MissionNav({
                                         <MessageSquare />
                                     )}
                                     <span>{t.title}</span>
-                                </button>
+                                </RowButton>
                             ))}
                             {!rows.length && <small>No sessions yet</small>}
                         </details>

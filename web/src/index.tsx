@@ -1,3 +1,4 @@
+import './theme.css';
 import { lazy, Suspense, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './app';
@@ -14,7 +15,7 @@ function DevelopmentApp() {
             <Suspense fallback={null}>
                 <Feedback
                     appName="Rally"
-                    className="review-toolbar"
+                    className="in-[body:has([data-composer])]:bottom-[max(70px,calc(56px+env(safe-area-inset-bottom)))]"
                     useHashLocation
                     portalContainer={dialog}
                     enableKeyboardShortcuts={false}

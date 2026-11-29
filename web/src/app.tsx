@@ -1,54 +1,17 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import {
-    Activity,
-    ArrowLeft,
-    ArrowRight,
-    AtSign,
-    Bell,
-    Bot,
-    Box,
-    Check,
-    ChevronDown,
-    ChevronRight,
-    Command,
-    Flag,
-    Folder,
-    GitBranch,
-    Hash,
-    Inbox,
-    Layers,
-    Library,
-    Menu,
-    MessageSquare,
-    PanelLeftClose,
-    PanelLeftOpen,
-    Plus,
-    Search,
-    Settings,
-    SquarePen,
-    Terminal,
-    Webhook,
-    X,
-} from 'lucide-react';
-import {
-    api,
-    confirmMembershipChange,
-    Auth,
-    Avatar,
-    Brand,
-    choice,
-    Editor,
-    EmptyState,
-    Form,
-    IconButton,
-    Modal,
-    options,
-    required,
-} from './ui';
-import { MissionNav } from './mission-nav';
+import { useCallback, useEffect, useState } from 'react';
+import { Bell, Check, ChevronRight, Flag, Inbox, Menu, MessageSquare, Plus, Search, X } from 'lucide-react';
+import { api, confirmMembershipChange } from './api';
+import { choice, type Form, options, required } from './forms';
+import { Auth } from './auth';
+import { Editor } from './editor';
+import { Brand, StatusDot } from './components/identity';
+import { IconButton, Button, RowButton, Select } from './components/controls';
+import { EmptyState, Page, PageHeader, Notice } from './components/layout';
+import { Modal } from './components/dialog';
+import { Sidebar } from './sidebar';
 import { Mission } from './mission';
 import { Manage } from './manage';
-import './styles.css';
+import { SettingsPage } from './settings';
 
 const empty = {
     topics: [],
@@ -74,7 +37,6 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
         [error, setError] = useState(''),
         [form, setForm] = useState<Form | null>(null),
         [sidebar, setSidebar] = useState(false),
-        [collapsed, setCollapsed] = useState<string[]>([]),
         [search, setSearch] = useState(false),
         [q, setQ] = useState(''),
         [hits, setHits] = useState<any[]>([]),
@@ -287,147 +249,66 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
             submit: 'Create mission',
         });
     };
-    const navs = [
-        ['Inbox', Inbox],
-        ['Missions', Flag],
-        ['Agents', Bot],
-        ['Skills', Library],
-        ['Routines', Webhook],
-    ] as const;
-    const unread = all.inbox.filter((n: any) => !n.seen).length;
     if (me === undefined)
         return (
-            <main className="loading">
+            <main className="safe-x grid min-h-dvh place-items-center bg-canvas">
                 <Brand />
             </main>
         );
     if (!me) return <Auth done={auth} />;
     return (
-        <div className="app">
-            {sidebar && (
-                <button className="scrim" aria-label="Close sidebar" onClick={() => setSidebar(false)} />
-            )}
-            <aside className={'sidebar ' + (sidebar ? 'open' : '')}>
-                <div className="workspace-brand">
-                    <button className="brand" onClick={() => nav('Missions')}>
-                        <Brand />
-                        Rally
-                    </button>
-                    <IconButton title="New mission" onClick={() => newMission()}>
-                        <SquarePen />
-                    </IconButton>
-                </div>
-                <button className="search-launch" onClick={() => setSearch(true)}>
-                    <Search />
-                    Search <kbd>⌘ K</kbd>
-                </button>
-                <nav aria-label="Workspace">
-                    {navs.map(([name, Icon]) => (
-                        <button
-                            key={name}
-                            className={'nav-row ' + (page === name ? 'selected' : '')}
-                            aria-current={page === name ? 'page' : undefined}
-                            onClick={() => nav(name)}
-                        >
-                            <Icon />
-                            {name}
-                            {name === 'Inbox' && unread > 0 && <span className="count">{unread}</span>}
-                        </button>
-                    ))}
-                </nav>
-                <div className="nav-header">
-                    <span>Topics</span>
-                    <IconButton title="New topic" onClick={newTopic}>
-                        <Plus />
-                    </IconButton>
-                </div>
-                <div className="topic-list">
-                    {all.topics.map((topic: any) => (
-                        <div key={topic.slug}>
-                            <div className="topic-head">
-                                <button
-                                    aria-expanded={!collapsed.includes(topic.slug)}
-                                    onClick={() =>
-                                        setCollapsed(
-                                            collapsed.includes(topic.slug)
-                                                ? collapsed.filter((x) => x !== topic.slug)
-                                                : [...collapsed, topic.slug],
-                                        )
-                                    }
-                                >
-                                    {collapsed.includes(topic.slug) ? <ChevronRight /> : <ChevronDown />}
-                                    <span className="topic-square" />
-                                    <span className="topic-name">{topic.name}</span>
-                                    <code className="topic-key" title={topic.slug.toUpperCase()}>
-                                        ({topic.slug.toUpperCase()})
-                                    </code>
-                                    <small className="topic-count" title="Missions">
-                                        {all.missions.filter((row: any) => row.topic === topic.slug).length}
-                                    </small>
-                                </button>
-                                <IconButton
-                                    title={'New mission in ' + topic.name}
-                                    onClick={() => newMission(topic.slug)}
-                                >
-                                    <Plus />
-                                </IconButton>
-                            </div>
-                            {!collapsed.includes(topic.slug) &&
-                                all.missions
-                                    .filter((m: any) => m.topic === topic.slug)
-                                    .map((row: any) => (
-                                        <MissionNav
-                                            key={row.id}
-                                            mission={row}
-                                            active={page === 'Mission' && mid === row.id}
-                                            thread={t?.thread?.id}
-                                            revision={rev}
-                                            focusedThreads={
-                                                page === 'Mission' && m?.id === row.id ? m.threads : undefined
-                                            }
-                                            openMission={selectMission}
-                                            openThread={selectThread}
-                                        />
-                                    ))}
-                        </div>
-                    ))}
-                </div>
-                <button className="profile" onClick={() => nav('Settings')}>
-                    <Avatar small name={me.name} />
-                    <b>{me.name}</b>
-                    <Settings />
-                </button>
-            </aside>
-            <main className="main">
-                <div className="crumb">
-                    <IconButton title="Open navigation" onClick={() => setSidebar(true)}>
+        <div className="flex h-dvh w-full overflow-hidden bg-canvas">
+            <Sidebar
+                open={sidebar}
+                close={() => setSidebar(false)}
+                page={page}
+                userName={me.name}
+                topics={all.topics}
+                missions={all.missions}
+                missionId={mid}
+                threadId={t?.thread?.id}
+                currentMission={m}
+                revision={rev}
+                unread={all.inbox.filter((item: any) => !item.seen).length}
+                nav={nav}
+                newMission={newMission}
+                newTopic={newTopic}
+                search={() => setSearch(true)}
+            />
+            <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+                <div className="safe-top safe-x flex min-h-[calc(3rem+env(safe-area-inset-top))] shrink-0 items-center gap-2 border-b border-line text-xs text-muted [&>svg]:size-3 [&>svg]:shrink-0 [&>em]:truncate [&>em]:font-mono [&>em]:not-italic max-[420px]:[&>span:first-of-type]:hidden max-[420px]:[&>span:first-of-type+svg]:hidden">
+                    <IconButton
+                        className="workspace:hidden"
+                        title="Open navigation"
+                        onClick={() => setSidebar(true)}
+                    >
                         <Menu />
                     </IconButton>
                     <span>Workspace</span>
                     <ChevronRight />
-                    <button onClick={() => nav(page === 'Mission' ? 'Missions' : page)}>
+                    <Button tone="quiet" onClick={() => nav(page === 'Mission' ? 'Missions' : page)}>
                         {page === 'Mission' ? 'Missions' : page}
-                    </button>
+                    </Button>
                     {page === 'Mission' && (
                         <>
                             <ChevronRight />
                             <em>{mid.toUpperCase()}</em>
                         </>
                     )}
-                    <span className="spacer" />
+                    <span className="flex-1" />
                     <IconButton title="Search missions" onClick={() => setSearch(true)}>
                         <Search />
                     </IconButton>
                 </div>
                 {error && (
-                    <div className="global-error" role="alert">
+                    <Notice tone="danger" className="mx-3 mt-2 justify-between" role="alert">
                         {error}
                         <IconButton title="Dismiss error" onClick={() => setError('')}>
                             <X />
                         </IconButton>
-                    </div>
+                    </Notice>
                 )}
-                <div className="page-content" hidden={!!form}>
+                <div className={form ? 'hidden' : 'contents'}>
                     {page === 'Mission' && m?.id === mid && t?.thread?.mission === mid ? (
                         <Mission
                             key={mid}
@@ -445,28 +326,32 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
                             setDetails={setDetails}
                         />
                     ) : page === 'Missions' ? (
-                        <section className="page">
-                            <div className="page-title">
-                                <h1>Missions</h1>
-                                <button className="primary" onClick={() => newMission()}>
+                        <Page>
+                            <PageHeader title="Missions">
+                                <Button tone="primary" onClick={() => newMission()}>
                                     <Plus />
                                     New mission
-                                </button>
-                            </div>
+                                </Button>
+                            </PageHeader>
                             {!all.missions.length && (
                                 <EmptyState icon={<Flag />} title="No missions yet">
-                                    <button onClick={() => newMission()}>Create your first mission</button>
+                                    <Button onClick={() => newMission()}>Create your first mission</Button>
                                 </EmptyState>
                             )}
                             {all.topics.map((top: any) => {
                                 const missions = all.missions.filter((m: any) => m.topic === top.slug);
                                 return (
-                                    <section className="mission-group" key={top.slug}>
-                                        <header>
-                                            <span className="topic-square" />
+                                    <section
+                                        className="mb-5 overflow-clip rounded-panel border border-line"
+                                        key={top.slug}
+                                    >
+                                        <header className="flex items-center gap-2 bg-surface px-4 py-1.5 text-[13px]">
+                                            <span className="inline-block size-2 shrink-0 rounded-[3px] bg-violet-mark" />
                                             <b>{top.name}</b>
-                                            <span className="count">{missions.length}</span>
-                                            <div className="spacer" />
+                                            <span className="inline-flex min-w-5 justify-center rounded-md bg-elevated px-1.5 text-[11px] font-medium text-muted tabular-nums">
+                                                {missions.length}
+                                            </span>
+                                            <div className="flex-1" />
                                             <IconButton
                                                 title={'Add mission to ' + top.name}
                                                 onClick={() => newMission(top.slug)}
@@ -478,17 +363,17 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
                                             const status = all.statuses.find((s: any) => s.id === m.status);
                                             return (
                                                 <button
-                                                    className="mission-record"
+                                                    className="grid w-full grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-1 border-t border-line px-4 py-3 text-left outline-offset-[-3px] hover:bg-surface sm:grid-cols-[minmax(0,1fr)_auto_auto] [&>svg]:col-start-3 [&>svg]:row-start-1 [&>svg]:row-span-2 [&>svg]:size-4 [&>svg]:text-muted sm:[&>svg]:row-span-1"
                                                     key={m.id}
                                                     onClick={() => selectMission(m.id)}
                                                 >
-                                                    <span className="record-label">
+                                                    <span className="contents min-w-0 sm:grid sm:gap-1 [&>strong]:col-span-2 [&>strong]:text-sm [&>strong]:font-medium [&>code]:text-[11px] [&>code]:text-muted">
                                                         <strong>{m.title}</strong>
                                                         <code>{m.id.toUpperCase()}</code>
                                                     </span>
                                                     {status && (
-                                                        <span className="record-status">
-                                                            <i className={'status-dot ' + status.color} />
+                                                        <span className="inline-flex max-w-full items-center gap-1.5 justify-self-start rounded-full border border-line bg-surface px-2 py-0.5 text-xs text-secondary">
+                                                            <StatusDot color={status.color} />
                                                             {status.name}
                                                         </span>
                                                     )}
@@ -499,25 +384,25 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
                                     </section>
                                 );
                             })}
-                        </section>
+                        </Page>
                     ) : page === 'Inbox' ? (
-                        <section className="page">
-                            <div className="page-title">
-                                <h1>Inbox</h1>
-                                <button onClick={() => act('inbox.read', {})}>
+                        <Page>
+                            <PageHeader title="Inbox">
+                                <Button onClick={() => act('inbox.read', {})}>
                                     <Check />
                                     Mark all read
-                                </button>
-                            </div>
+                                </Button>
+                            </PageHeader>
                             {!all.inbox.length && (
                                 <EmptyState icon={<Inbox />} title="You’re all caught up">
                                     <p>Mentions, agent questions and results appear here.</p>
                                 </EmptyState>
                             )}
-                            <div className="inbox-list">
+                            <div className="divide-y divide-line">
                                 {all.inbox.map((n: any) => (
-                                    <button
-                                        className={'inbox-row ' + (n.seen ? '' : 'unread')}
+                                    <RowButton
+                                        data-unread={!n.seen}
+                                        className="py-3 data-[unread=true]:bg-accent/5 [&>span]:grid [&>span]:min-w-0 [&>time]:ml-auto [&>time]:shrink-0 [&>time]:text-xs [&>time]:text-muted"
                                         key={n.id}
                                         onClick={() => {
                                             act('inbox.read', { id: String(n.id) });
@@ -532,17 +417,15 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
                                             </small>
                                         </span>
                                         <time>{new Date(n.created).toLocaleDateString()}</time>
-                                    </button>
+                                    </RowButton>
                                 ))}
                             </div>
-                        </section>
+                        </Page>
                     ) : page === 'Mission' ? (
-                        <div className="page muted">Loading mission…</div>
-                    ) : (
-                        <Manage
-                            page={page}
+                        <div className="p-8 text-sm text-muted">Loading mission…</div>
+                    ) : page === 'Settings' ? (
+                        <SettingsPage
                             data={all}
-                            refresh={refresh}
                             user={me}
                             edit={openForm}
                             act={act}
@@ -557,6 +440,16 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
                                 await api('logout', {}, true);
                                 setMe(null);
                             }}
+                        />
+                    ) : (
+                        <Manage
+                            page={page}
+                            data={all}
+                            refresh={refresh}
+                            user={me}
+                            edit={openForm}
+                            act={act}
+                            revision={rev}
                         />
                     )}
                 </div>
@@ -579,29 +472,34 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
             </main>
             {search && (
                 <Modal title="Search" wide onDialog={onDialog} onClose={() => setSearch(false)}>
-                    <div className="search-box">
+                    <div className="mx-4 mt-4 flex items-center gap-3 rounded-control border border-control bg-sidebar px-3 focus-within:border-accent [&>svg]:size-4 [&>svg]:text-muted">
                         <Search />
                         <input
+                            className="min-h-11 min-w-0 flex-1 bg-transparent text-sm outline-none! placeholder:text-muted pointer-coarse:text-base"
                             autoFocus
+                            aria-label="Search decisions, messages, or missions"
                             placeholder="Search decisions, messages, or missions…"
                             value={q}
                             onChange={(e) => setQ(e.target.value)}
                         />
                     </div>
-                    <div className="scope">
-                        <label>
+                    <div className="px-4 py-3">
+                        <label className="flex items-center gap-2 text-xs text-muted">
                             Search in{' '}
-                            <select value={scope} onChange={(e) => setScope(e.target.value)}>
+                            <Select value={scope} onChange={(e) => setScope(e.target.value)}>
                                 <option value="">All accessible missions</option>
                                 {all.missions.map((m: any) => (
                                     <option key={m.id} value={m.id}>
                                         {m.id} · {m.title}
                                     </option>
                                 ))}
-                            </select>
+                            </Select>
                         </label>
                     </div>
-                    <div className="results" aria-busy={!!q.trim() && searching}>
+                    <div
+                        className="max-h-[45dvh] space-y-0.5 overflow-y-auto overscroll-contain px-2 pb-2 [&>p]:px-3 [&>p]:py-2 [&>p]:text-sm [&>p]:text-muted"
+                        aria-busy={!!q.trim() && searching}
+                    >
                         {all.missions
                             .filter(
                                 (m: any) =>
@@ -610,7 +508,8 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
                                     (m.title + ' ' + m.id).toLowerCase().includes(q.toLowerCase()),
                             )
                             .map((m: any) => (
-                                <button
+                                <RowButton
+                                    className="items-start! [&>div]:grid [&>div]:min-w-0 [&_span]:line-clamp-2"
                                     key={m.id}
                                     onClick={() => {
                                         setSearch(false);
@@ -622,10 +521,11 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
                                         <small>{m.id}</small>
                                         <b>{m.title}</b>
                                     </div>
-                                </button>
+                                </RowButton>
                             ))}
                         {hits.map((h) => (
-                            <button
+                            <RowButton
+                                className="items-start! [&>div]:grid [&>div]:min-w-0 [&_span]:line-clamp-2"
                                 key={h.id}
                                 onClick={() => {
                                     setSearch(false);
@@ -646,7 +546,7 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
                                     </small>
                                     <span>{h.body}</span>
                                 </div>
-                            </button>
+                            </RowButton>
                         ))}
                         {q.trim() && searching && <p role="status">Searching…</p>}
                         {q && !hits.length && !searching && <p>No matching messages.</p>}

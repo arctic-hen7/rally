@@ -1,6 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { Actions, Button, Input, Select, FieldLabel } from './components/controls';
+import { useEffect, useRef, useState } from 'react';
 import { Plus, TriangleAlert } from 'lucide-react';
-import { api, Data, Form, Section } from './ui';
+import { api, type Data } from './api';
+import { type Form } from './forms';
+import { FieldError, Section, FieldGroup, Notice } from './components/layout';
 
 function httpOrigin(value?: string) {
     try {
@@ -13,9 +16,9 @@ export function TransportWarning({ url, credentials = true }: { url?: string; cr
     const origin = httpOrigin(url);
     if (!origin) return null;
     return (
-        <div className="git-transport-warning" role="alert">
+        <Notice tone="danger" role="alert">
             <TriangleAlert aria-hidden="true" />
-            <div>
+            <div className="min-w-0 flex-1">
                 <strong>Unencrypted Git destination</strong>
                 <p>
                     Rally will send{' '}
@@ -27,12 +30,14 @@ export function TransportWarning({ url, credentials = true }: { url?: string; cr
                     .
                 </p>
             </div>
-        </div>
+        </Notice>
     );
 }
 
 export function TransportLabel({ url }: { url?: string }) {
-    return httpOrigin(url) ? <span className="git-transport-label">Unencrypted HTTP</span> : null;
+    return httpOrigin(url) ? (
+        <span className="ms-1 text-xs font-medium text-danger">Unencrypted HTTP</span>
+    ) : null;
 }
 
 function suggest(source: string) {
@@ -61,9 +66,9 @@ export function RouteFields({ data, change }: { data: Data; change: (data: Data)
     const edited = useRef({ upstream: !!data.id, scope: !!data.id });
     return (
         <>
-            <label>
+            <FieldLabel>
                 Source Git URL
-                <input
+                <Input
                     required
                     value={data.source || ''}
                     placeholder="git@example.org:team/"
@@ -78,10 +83,10 @@ export function RouteFields({ data, change }: { data: Data; change: (data: Data)
                             });
                     }}
                 />
-            </label>
-            <label>
+            </FieldLabel>
+            <FieldLabel>
                 Hosted destination URL
-                <input
+                <Input
                     required
                     type="url"
                     value={data.upstream || ''}
@@ -91,11 +96,11 @@ export function RouteFields({ data, change }: { data: Data; change: (data: Data)
                         change({ ...data, upstream: e.target.value });
                     }}
                 />
-            </label>
+            </FieldLabel>
             <TransportWarning url={data.upstream} />
-            <label>
+            <FieldLabel>
                 Match
-                <select
+                <Select
                     value={data.scope || 'prefix'}
                     onChange={(e) => {
                         edited.current.scope = true;
@@ -104,8 +109,8 @@ export function RouteFields({ data, change }: { data: Data; change: (data: Data)
                 >
                     <option value="prefix">Prefix (host or group)</option>
                     <option value="repository">Single repository</option>
-                </select>
-            </label>
+                </Select>
+            </FieldLabel>
         </>
     );
 }
@@ -138,9 +143,9 @@ export function GitRoutes({ edit, revision }: { edit: (form: Form) => void; revi
         <Section
             title="Private repository URLs"
             action={
-                <button onClick={() => open()}>
+                <Button onClick={() => open()}>
                     <Plus /> Add URL
-                </button>
+                </Button>
             }
         >
             <small>
@@ -148,15 +153,15 @@ export function GitRoutes({ edit, revision }: { edit: (form: Form) => void; revi
                 individual repositories.
             </small>
             {rules.map((rule) => (
-                <div className="trigger-card" key={rule.id}>
+                <FieldGroup key={rule.id}>
                     <strong>{rule.source}</strong>
                     <small>
                         {rule.scope === 'prefix' ? 'Prefix' : 'Repository'} → {rule.upstream}{' '}
                         <TransportLabel url={rule.upstream} />
                     </small>
-                    <div className="button-wrap">
-                        <button onClick={() => open(rule)}>Edit</button>
-                        <button
+                    <Actions>
+                        <Button onClick={() => open(rule)}>Edit</Button>
+                        <Button
                             onClick={() =>
                                 edit({
                                     title: 'Remove routing rule',
@@ -168,11 +173,11 @@ export function GitRoutes({ edit, revision }: { edit: (form: Form) => void; revi
                             }
                         >
                             Remove
-                        </button>
-                    </div>
-                </div>
+                        </Button>
+                    </Actions>
+                </FieldGroup>
             ))}
-            {error && <p role="alert">{error}</p>}
+            {error && <FieldError>{error}</FieldError>}
         </Section>
     );
 }

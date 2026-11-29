@@ -1,13 +1,33 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { EditorState } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers, drawSelection, highlightActiveLine } from '@codemirror/view';
 import { history, historyKeymap, defaultKeymap } from '@codemirror/commands';
 import { defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { markdown } from '@codemirror/lang-markdown';
 import { Bold, Code2, Eye, List, PenLine } from 'lucide-react';
-import { Body, IconButton } from './ui';
+import { IconButton, Button } from './components/controls';
+import { Body } from './components/markdown';
 
-export function MarkdownField({
+const editorTheme = EditorView.theme(
+    {
+        '&': { backgroundColor: 'var(--color-sidebar)', color: 'var(--color-ink)', minHeight: '16rem' },
+        '&.cm-focused': { outline: 'none' },
+        '.cm-scroller': {
+            maxHeight: '60dvh',
+            fontFamily: 'var(--font-mono)',
+            fontSize: '0.875rem',
+            lineHeight: '1.65',
+        },
+        '.cm-content': { padding: '0.75rem 0', caretColor: 'var(--color-ink)' },
+        '.cm-cursor': { borderLeftColor: 'var(--color-ink)' },
+        '.cm-gutters': { backgroundColor: 'transparent', color: 'var(--color-muted)', border: 'none' },
+        '.cm-activeLine': { backgroundColor: 'var(--color-surface)' },
+        '@media (pointer: coarse)': { '.cm-scroller': { fontSize: '1rem' } },
+    },
+    { dark: true },
+);
+
+export default function MarkdownField({
     value,
     change,
     label,
@@ -28,6 +48,7 @@ export function MarkdownField({
             state: EditorState.create({
                 doc: value,
                 extensions: [
+                    editorTheme,
                     markdown(),
                     history(),
                     lineNumbers(),
@@ -65,17 +86,17 @@ export function MarkdownField({
         view.focus();
     }
     return (
-        <div className="markdown-field">
-            <div className="markdown-tools">
-                <button type="button" aria-pressed={!preview} onClick={() => setPreview(false)}>
+        <div className="min-w-0 overflow-hidden rounded-panel border border-control bg-sidebar focus-within:border-accent">
+            <div className="flex flex-wrap items-center gap-1 border-b border-line bg-surface p-1.5">
+                <Button tone="quiet" type="button" aria-pressed={!preview} onClick={() => setPreview(false)}>
                     <PenLine />
                     Write
-                </button>
-                <button type="button" aria-pressed={preview} onClick={() => setPreview(true)}>
+                </Button>
+                <Button tone="quiet" type="button" aria-pressed={preview} onClick={() => setPreview(true)}>
                     <Eye />
                     Preview
-                </button>
-                <span className="spacer" />
+                </Button>
+                <span className="flex-1" />
                 {!preview && (
                     <>
                         <IconButton title="Bold" onClick={() => format('**', '**', 'text')}>
@@ -92,7 +113,7 @@ export function MarkdownField({
             </div>
             <div ref={mount} hidden={preview} />
             {preview && (
-                <div className="markdown-preview">
+                <div className="min-h-64 p-4">
                     <Body text={value} />
                 </div>
             )}

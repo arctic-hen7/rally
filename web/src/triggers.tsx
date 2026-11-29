@@ -1,7 +1,10 @@
 import { GitAccess } from './git-connections';
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Clock3, GitBranch, Plus, X, Webhook } from 'lucide-react';
-import { api, IconButton, required, Section } from './ui';
+import { api } from './api';
+import { required } from './forms';
+import { IconButton, Actions, Button, RowButton, Input, Select, FieldLabel } from './components/controls';
+import { FieldError, Section, SettingRow, FieldGroup } from './components/layout';
 
 type Trigger = { cron?: string; timezone?: string; webhook?: string | null };
 type Hook = { id: string; name: string };
@@ -51,44 +54,44 @@ function Schedule({ value, change }: { value: Trigger; change: (t: Trigger) => v
     }
     return (
         <>
-            <div className="trigger-grid">
-                <label>
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-3">
+                <FieldLabel>
                     Repeat
-                    <select value={mode} onChange={(e) => setSchedule(e.target.value, time)}>
+                    <Select value={mode} onChange={(e) => setSchedule(e.target.value, time)}>
                         {['Daily', 'Weekdays', 'Custom'].map((n) => (
                             <option key={n}>{n}</option>
                         ))}
-                    </select>
-                </label>
+                    </Select>
+                </FieldLabel>
                 {mode === 'Custom' ? (
-                    <label>
+                    <FieldLabel>
                         Cron expression
-                        <input
+                        <Input
                             required
                             value={value.cron}
                             onChange={(e) => change({ ...value, cron: e.target.value })}
                         />
-                    </label>
+                    </FieldLabel>
                 ) : (
-                    <label>
+                    <FieldLabel>
                         At
-                        <input
+                        <Input
                             type="time"
                             required
                             value={time}
                             onChange={(e) => setSchedule(mode, e.target.value)}
                         />
-                    </label>
+                    </FieldLabel>
                 )}
-                <label>
+                <FieldLabel>
                     Time zone
-                    <input
+                    <Input
                         required
                         value={value.timezone}
                         list="rally-timezones"
                         onChange={(e) => change({ ...value, timezone: e.target.value })}
                     />
-                </label>
+                </FieldLabel>
             </div>
             <small>
                 {value.cron} · {preview}
@@ -128,14 +131,14 @@ export function RepositoryEditor({
         );
     }
     return (
-        <section className="trigger-list">
+        <section className="grid min-w-0 gap-3">
             <h3>Workspace repositories</h3>
             {value.map((repo, index) => (
-                <div className="trigger-card" key={index}>
+                <FieldGroup key={index}>
                     <header>
                         <GitBranch />
                         <b>{repo.name || 'New checkout'}</b>
-                        <span className="spacer" />
+                        <span className="flex-1" />
                         <IconButton
                             title="Remove checkout"
                             onClick={() => change(value.filter((_, i) => i !== index))}
@@ -143,15 +146,15 @@ export function RepositoryEditor({
                             <X />
                         </IconButton>
                     </header>
-                    <label>
+                    <FieldLabel>
                         Git remote
-                        <input
+                        <Input
                             required
                             placeholder="https://git.example.org/team/scripts.git"
                             value={repo.remote}
                             onChange={(e) => update(index, 'remote', e.target.value)}
                         />
-                    </label>
+                    </FieldLabel>
                     <GitAccess
                         remote={repo.remote}
                         connection={repo.connection}
@@ -173,35 +176,35 @@ export function RepositoryEditor({
                             )
                         }
                     />
-                    <div className="trigger-grid">
-                        <label>
+                    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-3">
+                        <FieldLabel>
                             Checkout directory
-                            <input
+                            <Input
                                 required
                                 placeholder="scripts"
                                 value={repo.name}
                                 onChange={(e) => update(index, 'name', e.target.value)}
                             />
-                        </label>
-                        <label>
+                        </FieldLabel>
+                        <FieldLabel>
                             Branch
-                            <input
+                            <Input
                                 required
                                 value={repo.branch}
                                 onChange={(e) => update(index, 'branch', e.target.value)}
                             />
-                        </label>
+                        </FieldLabel>
                     </div>
-                </div>
+                </FieldGroup>
             ))}
-            <div className="button-wrap">
-                <button
+            <Actions>
+                <Button
                     type="button"
                     onClick={() => change([...value, { name: '', remote: '', branch: 'main' }])}
                 >
                     <Plus /> Add repository
-                </button>
-            </div>
+                </Button>
+            </Actions>
         </section>
     );
 }
@@ -216,7 +219,7 @@ export function TriggerEditor({ value, change }: { value: Trigger[]; change: (v:
     }, []);
     const update = (i: number, t: Trigger) => change(value.map((old, j) => (i === j ? t : old)));
     return (
-        <section className="trigger-list">
+        <section className="grid min-w-0 gap-3">
             <h3>Triggers</h3>
             <datalist id="rally-timezones">
                 {['UTC', ...((Intl as any).supportedValuesOf?.('timeZone') || [])].map((z) => (
@@ -224,11 +227,11 @@ export function TriggerEditor({ value, change }: { value: Trigger[]; change: (v:
                 ))}
             </datalist>
             {value.map((t, i) => (
-                <div className="trigger-card" key={i}>
+                <FieldGroup key={i}>
                     <header>
                         {t.webhook ? <Webhook /> : <Clock3 />}
                         <b>{t.webhook ? 'Webhook' : 'Schedule'}</b>
-                        <span className="spacer" />
+                        <span className="flex-1" />
                         <IconButton
                             title="Remove trigger"
                             onClick={() => change(value.filter((_, j) => j !== i))}
@@ -237,9 +240,9 @@ export function TriggerEditor({ value, change }: { value: Trigger[]; change: (v:
                         </IconButton>
                     </header>
                     {t.webhook ? (
-                        <label>
+                        <FieldLabel>
                             Endpoint
-                            <select
+                            <Select
                                 value={t.webhook}
                                 onChange={(e) => update(i, { webhook: e.target.value })}
                             >
@@ -248,15 +251,15 @@ export function TriggerEditor({ value, change }: { value: Trigger[]; change: (v:
                                         {h.name}
                                     </option>
                                 ))}
-                            </select>
-                        </label>
+                            </Select>
+                        </FieldLabel>
                     ) : (
                         <Schedule value={t} change={(v) => update(i, v)} />
                     )}
-                </div>
+                </FieldGroup>
             ))}
-            <div className="button-wrap">
-                <button
+            <Actions>
+                <Button
                     type="button"
                     onClick={() =>
                         change([
@@ -270,8 +273,8 @@ export function TriggerEditor({ value, change }: { value: Trigger[]; change: (v:
                 >
                     <Plus />
                     Schedule
-                </button>
-                <button
+                </Button>
+                <Button
                     type="button"
                     disabled={!hooks.length}
                     title={
@@ -281,9 +284,9 @@ export function TriggerEditor({ value, change }: { value: Trigger[]; change: (v:
                 >
                     <Plus />
                     Webhook
-                </button>
-            </div>
-            {error && <p role="alert">{error}</p>}
+                </Button>
+            </Actions>
+            {error && <FieldError>{error}</FieldError>}
         </section>
     );
 }
@@ -313,7 +316,7 @@ export function Webhooks({ edit, revision, act }: { edit: any; revision: number;
         <Section
             title="Webhooks"
             action={
-                <button
+                <Button
                     onClick={() =>
                         edit({
                             title: 'New webhook',
@@ -325,11 +328,11 @@ export function Webhooks({ edit, revision, act }: { edit: any; revision: number;
                 >
                     <Plus />
                     New webhook
-                </button>
+                </Button>
             }
         >
             {hooks.map((h) => (
-                <button
+                <RowButton
                     className="resource-row"
                     key={h.id}
                     aria-expanded={selected === h.id}
@@ -337,26 +340,26 @@ export function Webhooks({ edit, revision, act }: { edit: any; revision: number;
                 >
                     <Webhook />
                     {h.name}
-                </button>
+                </RowButton>
             ))}
             {detail?.id === selected && detail && (
-                <div className="trigger-card">
+                <FieldGroup>
                     <code>POST {detail.url}</code>
                     <h4>Sender tokens</h4>
                     {detail.tokens.map((t: any) => (
-                        <div className="setting-line" key={t.id}>
+                        <SettingRow key={t.id}>
                             {t.name}
                             <small>
                                 {t.last_used
                                     ? 'Last used ' + new Date(t.last_used).toLocaleString()
                                     : 'Unused'}
                             </small>
-                            <button onClick={() => act('hook.revoke', { hook: selected, token: t.id })}>
+                            <Button onClick={() => act('hook.revoke', { hook: selected, token: t.id })}>
                                 Revoke
-                            </button>
-                        </div>
+                            </Button>
+                        </SettingRow>
                     ))}
-                    <button
+                    <Button
                         onClick={() =>
                             edit({
                                 title: 'New sender token',
@@ -368,15 +371,15 @@ export function Webhooks({ edit, revision, act }: { edit: any; revision: number;
                         }
                     >
                         Generate token
-                    </button>
+                    </Button>
                     <h4>Subscribed routines</h4>
                     {detail.routines.map((r: Hook) => (
                         <p key={r.id}>{r.name}</p>
                     ))}
                     {!detail.routines.length && <small>No routines attached</small>}
-                </div>
+                </FieldGroup>
             )}
-            {error && <p role="alert">{error}</p>}
+            {error && <FieldError>{error}</FieldError>}
         </Section>
     );
 }

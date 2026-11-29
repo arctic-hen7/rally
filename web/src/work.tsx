@@ -1,15 +1,9 @@
-import React, { useEffect, useState } from 'react';
-import {
-    ArrowUp,
-    Check,
-    CircleHelp,
-    LoaderCircle,
-    OctagonPause,
-    PanelRightClose,
-    Radio,
-    X,
-} from 'lucide-react';
-import { api, Body, IconButton } from './ui';
+import { FieldError, Panel, PanelBody, PanelHeader } from './components/layout';
+import { useEffect, useState } from 'react';
+import { ArrowUp, CircleHelp, OctagonPause, PanelRightClose, Radio, X } from 'lucide-react';
+import { api } from './api';
+import { IconButton, Actions, Button, Input, FieldLabel } from './components/controls';
+import { Body } from './components/markdown';
 
 function Questions({ q, run, changed }: any) {
     const [answers, setAnswers] = useState<Record<string, string>>({}),
@@ -27,7 +21,7 @@ function Questions({ q, run, changed }: any) {
     const fields = list?.length ? list : [{ id: 'answer', question: q.prompt.message || 'Your answer' }];
     return (
         <form
-            className="question"
+            className="my-4 grid gap-3 rounded-panel border border-accent/25 bg-accent/5 p-4 [&>strong]:flex [&>strong]:items-center [&>strong]:gap-2 [&>button]:justify-self-start"
             onSubmit={async (e) => {
                 e.preventDefault();
                 setPending(true);
@@ -54,26 +48,27 @@ function Questions({ q, run, changed }: any) {
             {fields.map((f: any, i: number) => {
                 const key = f.id || String(i);
                 return (
-                    <div className="question-field" key={key}>
-                        <label htmlFor={q.id + key}>{f.question || f.title}</label>
+                    <div className="grid gap-2" key={key}>
+                        <FieldLabel htmlFor={q.id + key}>{f.question || f.title}</FieldLabel>
                         {q.answer ? (
                             <small>{q.answer[key]?.answers?.join(', ') ?? String(q.answer[key] ?? '')}</small>
                         ) : (
                             <>
-                                <div className="button-wrap">
+                                <Actions>
                                     {f.options?.map((o: any) => (
-                                        <button
+                                        <Button
                                             type="button"
-                                            className={answers[key] === (o.label || o) ? 'chosen' : ''}
+                                            aria-pressed={answers[key] === (o.label || o)}
+                                            tone={answers[key] === (o.label || o) ? 'primary' : 'secondary'}
                                             title={o.description}
                                             key={o.label || o}
                                             onClick={() => setAnswers({ ...answers, [key]: o.label || o })}
                                         >
                                             {o.label || o}
-                                        </button>
+                                        </Button>
                                     ))}
-                                </div>
-                                <input
+                                </Actions>
+                                <Input
                                     id={q.id + key}
                                     required
                                     value={answers[key] || ''}
@@ -86,11 +81,11 @@ function Questions({ q, run, changed }: any) {
                 );
             })}
             {!q.answer && (
-                <button className="primary" disabled={pending}>
+                <Button type="submit" tone="primary" disabled={pending}>
                     Send answer
-                </button>
+                </Button>
             )}
-            {error && <p className="error">{error}</p>}
+            {error && <FieldError>{error}</FieldError>}
         </form>
     );
 }
@@ -125,49 +120,50 @@ export function Working({ id, close, tick, refresh }: any) {
     }, [id]);
     if (!run)
         return (
-            <aside className="side-pane">
-                <header className="pane-head">
+            <Panel>
+                <PanelHeader>
                     Agent activity
                     <IconButton title="Close" onClick={close}>
                         <X />
                     </IconButton>
-                </header>
+                </PanelHeader>
                 <p>{error || 'Connecting…'}</p>
-            </aside>
+            </Panel>
         );
     const active = ['working', 'queued', 'interrupted', 'stopping', 'continuing'].includes(run.status);
     return (
-        <aside className="side-pane working">
-            <header className="pane-head">
+        <Panel className="working">
+            <PanelHeader>
                 <Radio size={16} />
                 <b>Agent activity</b>
                 <IconButton title="Close activity" onClick={close}>
                     <PanelRightClose />
                 </IconButton>
-            </header>
-            <div className="pane-content">
+            </PanelHeader>
+            <PanelBody>
                 <h2>@{run.name}</h2>
-                <div className="run-status">
-                    <i className={active ? 'pulse' : ''} />
+                <div className="my-2 flex flex-wrap items-center gap-2 text-xs text-muted">
+                    <i className={`size-2 rounded-full ${active ? 'bg-green-mark' : 'bg-muted'}`} />
                     {run.status} <span>· {run.model}</span>
                 </div>
                 {run.partial && <Body text={run.partial} />}
                 {run.activity
                     ?.filter((m: any) => m.source !== 'agent')
                     .map((m: any) => (
-                        <div key={m.id} className="steer-message">
+                        <div key={m.id} className="my-3 border-l-2 border-control ps-3">
                             <strong>{m.author}</strong>
                             <Body text={m.body} />
                         </div>
                     ))}{' '}
-                {run.error && <p className="error">{run.error}</p>}
+                {run.error && <FieldError>{run.error}</FieldError>}
                 {run.questions.map((q: any) => (
                     <Questions key={q.id} q={q} run={id} changed={load} />
                 ))}
-            </div>
+            </PanelBody>
             {active && (
                 <form
-                    className="steering"
+                    data-composer=""
+                    className="m-3 grid gap-2 rounded-panel border border-control bg-elevated p-2 focus-within:border-muted [&>div]:flex [&>div]:items-center [&>div]:justify-between"
                     onSubmit={async (e) => {
                         e.preventDefault();
                         setBusy(true);
@@ -182,15 +178,16 @@ export function Working({ id, close, tick, refresh }: any) {
                         }
                     }}
                 >
-                    {error && <p className="error">{error}</p>}
+                    {error && <FieldError>{error}</FieldError>}
                     <textarea
+                        className="block min-h-12 w-full resize-none bg-transparent px-3 py-2 text-[15px] leading-relaxed text-ink outline-none! placeholder:text-muted pointer-coarse:text-base [@media(max-height:480px)]:h-10 [@media(max-height:480px)]:min-h-10"
                         placeholder={'Steer @' + run.name + '…'}
                         required
                         value={body}
                         onChange={(e) => setBody(e.target.value)}
                     />
                     <div>
-                        <button
+                        <Button
                             type="button"
                             onClick={async () => {
                                 try {
@@ -203,14 +200,14 @@ export function Working({ id, close, tick, refresh }: any) {
                         >
                             <OctagonPause />
                             Stop
-                        </button>
-                        <button className="primary" disabled={!body.trim() || busy}>
+                        </Button>
+                        <Button type="submit" tone="primary" disabled={!body.trim() || busy}>
                             <ArrowUp />
                             Steer
-                        </button>
+                        </Button>
                     </div>
                 </form>
             )}
-        </aside>
+        </Panel>
     );
 }

@@ -1,54 +1,40 @@
+import { Timeline, ChatComposer } from './chat';
 import { gitRequestHelp, TransportLabel } from './git-routing';
 import { SecretsPanel } from './access';
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
     Activity,
-    ArrowRight,
-    ArrowUp,
-    AtSign,
     Bell,
-    Bot,
     Check,
     ChevronDown,
-    ChevronRight,
-    Circle,
-    CircleDot,
     PencilLine,
-    ExternalLink,
     Flag,
     GitBranch,
-    Hash,
     Info,
     Layers,
-    Link2,
-    Menu,
     MessageSquare,
     PanelRight,
     PanelRightClose,
     Plus,
-    Radio,
-    RefreshCw,
-    Send,
     SquarePen,
     Star,
     Terminal,
     Users,
-    X,
 } from 'lucide-react';
-import {
-    api,
-    Avatar,
-    Body,
-    choice,
-    Data,
-    EmptyState,
-    Form,
-    IconButton,
-    options,
-    required,
-    Section,
-} from './ui';
+import { api } from './api';
+import { choice, options, required } from './forms';
+import { Avatar, StatusDot } from './components/identity';
+import { IconButton, Actions, Button, RowButton } from './components/controls';
+import { FieldError, Section, Panel, PanelBody, PanelHeader, Notice } from './components/layout';
 import { Working } from './work';
+
+function ThreadMenu({ children }: { children: ReactNode }) {
+    return (
+        <div className="popover absolute top-full left-3 z-10 mt-1 max-h-[38dvh] w-64 max-w-[calc(100%-1.5rem)] overflow-y-auto overscroll-contain rounded-panel border border-control bg-elevated p-1.5 shadow-panel @min-[720px]/chat:left-0 @min-[720px]/chat:max-w-none">
+            {children}
+        </div>
+    );
+}
 
 export function Mission({
     m,
@@ -72,12 +58,9 @@ export function Mission({
         [refs, setRefs] = useState<any[]>([]),
         [confirm, setConfirm] = useState(false),
         [error, setError] = useState(''),
-        [busy, setBusy] = useState(false),
-        [menu, setMenu] = useState('');
+        [busy, setBusy] = useState(false);
     const [members, setMembers] = useState<any[]>([]);
     const [membershipNotice, setMembershipNotice] = useState('');
-    const input = useRef<HTMLTextAreaElement>(null),
-        scroll = useRef<HTMLDivElement>(null);
     const tid = t.thread.id;
     useEffect(() => {
         setBody('');
@@ -85,7 +68,6 @@ export function Mission({
         setRefs([]);
         setConfirm(false);
         setError('');
-        setMenu('');
         setThreads(false);
         setExternal(false);
     }, [tid]);
@@ -100,9 +82,6 @@ export function Mission({
             keep = false;
         };
     }, [m.id, t.messages.length, all]);
-    useEffect(() => {
-        if (scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
-    }, [tid, t.messages.length]);
     const agents = all.agents.filter((a: any) => a.introduce || members.some((m) => m.id === a.id));
     const mentionable = [...agents.map((x: any) => ({ ...x, kind: 'agent' })), ...all.people];
     const explicit = mentionable.filter((x) =>
@@ -275,15 +254,15 @@ export function Mission({
             submit: 'Create thread',
         });
     return (
-        <div className="mission-layout">
-            <section className="conversation">
-                <header className="mission-head">
-                    <div className="mission-tools">
-                        <span className="mission-key">
-                            <Flag size={14} />
-                            {m.id.toUpperCase()}
-                        </span>
-                        <div className="button-wrap">
+        <div className="flex min-h-0 min-w-0 flex-1">
+            <section className="conversation @container/chat flex min-h-0 min-w-0 flex-1 flex-col [--gutter:clamp(1rem,3vw,2.5rem)]">
+                <header className="safe-x grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 max-h-[40dvh] shrink overflow-y-auto pt-4 pb-3 wrap-anywhere @min-[600px]/chat:pt-6 [@media(max-height:480px)]:max-h-[24dvh]">
+                    <span className="col-start-1 row-start-1 [@media(max-height:480px)]:row-start-2 inline-flex items-center gap-1.5 font-mono text-[11px] tracking-wide text-accent">
+                        <Flag size={14} />
+                        {m.id.toUpperCase()}
+                    </span>
+                    <div className="col-start-2 row-start-1 row-span-2 self-start">
+                        <Actions>
                             <IconButton
                                 title="Mission details"
                                 onClick={() => {
@@ -313,19 +292,19 @@ export function Mission({
                             >
                                 <PencilLine />
                             </IconButton>
-                        </div>
+                        </Actions>
                     </div>
-                    <h1>{m.title}</h1>
-                    {m.description && <p>{m.description}</p>}
-                    <div className="mission-meta">
-                        <label className="status-picker">
-                            <i
-                                className={
-                                    'status-dot ' +
-                                    (all.statuses.find((s: any) => s.id === m.status)?.color || 'slate')
-                                }
+                    <h1 className="col-start-1 row-start-2 mt-1 text-[clamp(1.35rem,3cqi,1.9rem)] [@media(max-height:480px)]:row-start-1">
+                        {m.title}
+                    </h1>
+                    {m.description && <p className="col-span-full mt-1.5 text-secondary">{m.description}</p>}
+                    <div className="col-span-full mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <label className="relative inline-flex min-w-0 max-w-full items-center [&>i]:pointer-events-none [&>i]:absolute [&>i]:left-2">
+                            <StatusDot
+                                color={all.statuses.find((s: any) => s.id === m.status)?.color || 'slate'}
                             />
                             <select
+                                className="max-w-full cursor-pointer rounded-full border border-line bg-surface py-1 pe-1 ps-5.5 text-xs text-secondary [field-sizing:content] pointer-coarse:min-h-11 pointer-coarse:text-base"
                                 aria-label="Mission status"
                                 value={m.status}
                                 onChange={(e) =>
@@ -339,7 +318,8 @@ export function Mission({
                                 ))}
                             </select>
                         </label>
-                        <button
+                        <Button
+                            tone="quiet"
                             onClick={() => {
                                 setDetails(true);
                                 setRun('');
@@ -347,9 +327,10 @@ export function Mission({
                         >
                             <Users />
                             {members.length} {members.length === 1 ? 'member' : 'members'}
-                        </button>
-                        <span className="dot">·</span>
-                        <button
+                        </Button>
+                        <span className="text-muted/50">·</span>
+                        <Button
+                            tone="quiet"
                             onClick={() => {
                                 setDetails(true);
                                 setRun('');
@@ -357,13 +338,13 @@ export function Mission({
                         >
                             <GitBranch />
                             {m.repos.length} {m.repos.length === 1 ? 'repository' : 'repositories'}
-                        </button>
+                        </Button>
                     </div>
                 </header>
-                <div className="thread-bar">
-                    <div className="popover-anchor">
+                <div className="thread-bar safe-x relative flex min-h-11 shrink-0 items-stretch gap-2 border-y border-line bg-surface/30 @min-[600px]/chat:gap-4 [&>button]:ms-auto [&>button]:self-center">
+                    <div className="flex min-w-0 first:max-w-[45%] @min-[720px]/chat:relative">
                         <button
-                            className="tab active"
+                            className="tab active flex min-w-0 items-center gap-1.5 border-b-2 border-accent px-1 text-xs font-medium text-ink [&>svg]:size-3.5 [&>svg]:shrink-0"
                             aria-expanded={threads}
                             aria-label={t.thread.title}
                             aria-description={t.thread.kind === 'main' ? 'Default thread' : undefined}
@@ -373,35 +354,35 @@ export function Mission({
                             }}
                         >
                             <MessageSquare />
-                            <span className="tab-label">{t.thread.title}</span>
+                            <span className="truncate">{t.thread.title}</span>
                             {t.thread.kind === 'main' && (
-                                <Star className="default-star">
+                                <Star className="default-star size-3! fill-current text-amber-mark">
                                     <title>Default thread</title>
                                 </Star>
                             )}
                             <ChevronDown size={13} />
                         </button>
                         {threads && (
-                            <div className="popover">
+                            <ThreadMenu>
                                 {m.threads
                                     .filter((x: any) => ['main', 'hosted'].includes(x.kind))
                                     .map((x: any) => (
-                                        <button key={x.id} onClick={() => openThread(x.id)}>
+                                        <RowButton key={x.id} onClick={() => openThread(x.id)}>
                                             <MessageSquare />
                                             {x.title}
                                             {x.kind === 'main' && (
-                                                <Star className="default-star">
+                                                <Star className="default-star size-3! fill-current text-amber-mark">
                                                     <title>Default thread</title>
                                                 </Star>
                                             )}
                                             {x.id === tid && <Check />}
-                                        </button>
+                                        </RowButton>
                                     ))}
-                                <button onClick={newThread}>
+                                <RowButton onClick={newThread}>
                                     <Plus />
                                     New thread
-                                </button>
-                                <button
+                                </RowButton>
+                                <RowButton
                                     onClick={() =>
                                         edit({
                                             title: 'Rename thread',
@@ -413,13 +394,13 @@ export function Mission({
                                 >
                                     <SquarePen />
                                     Rename current thread
-                                </button>
-                            </div>
+                                </RowButton>
+                            </ThreadMenu>
                         )}
                     </div>
-                    <div className="popover-anchor">
+                    <div className="flex min-w-0 first:max-w-[45%] @min-[720px]/chat:relative">
                         <button
-                            className="tab"
+                            className="tab flex min-w-0 items-center gap-1.5 px-1 text-xs text-muted hover:text-ink aria-expanded:text-ink [&>svg]:size-3.5 [&>svg]:shrink-0"
                             aria-expanded={external}
                             onClick={() => {
                                 setExternal(!external);
@@ -427,15 +408,21 @@ export function Mission({
                             }}
                         >
                             <Terminal />
-                            <span className="tab-label">External sessions</span>
-                            <span className="count">{ext.length}</span>
+                            <span className="truncate">External sessions</span>
+                            <span className="inline-flex min-w-5 justify-center rounded-md bg-elevated px-1.5 text-[11px] font-medium text-muted tabular-nums">
+                                {ext.length}
+                            </span>
                         </button>
                         {external && (
-                            <div className="popover">
-                                <strong>External sessions</strong>
-                                {!ext.length && <p>Open this mission locally to capture a session.</p>}
+                            <ThreadMenu>
+                                <strong className="block px-2 py-1.5 text-xs">External sessions</strong>
+                                {!ext.length && (
+                                    <p className="p-2 text-xs text-muted">
+                                        Open this mission locally to capture a session.
+                                    </p>
+                                )}
                                 {ext.slice(0, allExternal ? undefined : 5).map((x: any) => (
-                                    <button
+                                    <RowButton
                                         key={x.id}
                                         onClick={() => {
                                             openThread(x.id);
@@ -444,17 +431,17 @@ export function Mission({
                                     >
                                         <Terminal />
                                         {x.title}
-                                    </button>
+                                    </RowButton>
                                 ))}
                                 {ext.length > 5 && (
-                                    <button onClick={() => setAllExternal(!allExternal)}>
+                                    <RowButton onClick={() => setAllExternal(!allExternal)}>
                                         {allExternal ? 'Show recent' : 'See all'}
-                                    </button>
+                                    </RowButton>
                                 )}
-                            </div>
+                            </ThreadMenu>
                         )}
                     </div>
-                    <div className="spacer" />
+                    <div className="flex-1" />
                     <IconButton
                         title="Thread subscriptions"
                         onClick={() =>
@@ -475,256 +462,143 @@ export function Mission({
                         <Bell />
                     </IconButton>
                 </div>
-                <div className="timeline" ref={scroll}>
-                    {!t.messages.length ? (
-                        <EmptyState icon={<MessageSquare />} title="Start the conversation">
-                            <p>Send a message or mention an agent in this mission.</p>
-                        </EmptyState>
-                    ) : (
-                        t.messages.map((msg: any, i: number) => {
-                            const day = new Date(msg.created).toLocaleDateString(undefined, {
-                                month: 'short',
-                                day: 'numeric',
-                                year: 'numeric',
-                            });
-                            const prev = t.messages[i - 1];
-                            return (
-                                <React.Fragment key={msg.id}>
-                                    {(!prev ||
-                                        new Date(prev.created).toDateString() !==
-                                            new Date(msg.created).toDateString()) && (
-                                        <div className="date-divider">
-                                            <span>{day}</span>
-                                        </div>
-                                    )}
-                                    <article className="message" id={'msg-' + msg.id}>
-                                        <Avatar name={msg.author} agent={msg.source === 'agent'} />
-                                        <div className="message-main">
-                                            <div className="byline">
-                                                <b>{msg.author}</b>
-                                                {msg.source !== 'rally' && (
-                                                    <span className="source">{msg.source}</span>
-                                                )}
-                                                <time dateTime={msg.created}>
-                                                    {new Date(msg.created).toLocaleTimeString([], {
-                                                        hour: 'numeric',
-                                                        minute: '2-digit',
-                                                    })}
-                                                </time>
-                                            </div>
-                                            <Body text={msg.body} links={msg.links} />
-                                            {t.runs
-                                                .filter((r: any) => r.trigger === msg.id)
-                                                .map((r: any) => (
-                                                    <button
-                                                        key={r.id}
-                                                        className="activity-link"
-                                                        onClick={() => showRun(r.id)}
-                                                    >
-                                                        <Activity />
-                                                        {r.name}{' '}
-                                                        {active.includes(r)
-                                                            ? 'is working'
-                                                            : r.status === 'done'
-                                                              ? 'finished'
-                                                              : r.status}
-                                                        <ChevronRight />
-                                                    </button>
-                                                ))}
-                                        </div>
-                                    </article>
-                                </React.Fragment>
-                            );
-                        })
-                    )}
-                </div>
+                <Timeline
+                    thread={tid}
+                    messages={t.messages}
+                    runs={t.runs}
+                    active={active}
+                    user={me.id}
+                    openRun={showRun}
+                />
                 {t.thread.kind !== 'external' && (
-                    <div className="composer-wrap">
-                        <div className="composer-notices">
-                            {active
-                                .filter((r: any) => !t.messages.some((msg: any) => msg.id === r.trigger))
-                                .map((r: any) => (
-                                    <button key={r.id} onClick={() => setRun(r.id)}>
-                                        <Activity />
-                                        {r.agent_name || r.name || 'Agent'} is working
-                                    </button>
-                                ))}
-                            {(m.git_requests || []).map((remote: string) => (
-                                <div className="notice git-request" key={remote}>
-                                    <span>
-                                        Git read access requested for <b>{remote}</b>{' '}
-                                        <TransportLabel url={remote} />
-                                    </span>
-                                    <details className="git-help">
-                                        <summary
-                                            title={gitRequestHelp}
-                                            aria-label="About this repository request"
-                                        >
-                                            <Info />
-                                        </summary>
-                                        <span>{gitRequestHelp}</span>
-                                    </details>
-                                    <button onClick={() => attach(remote)}>Add to mission (read-only)</button>
-                                    <button onClick={() => act('repo.dismiss', { mission: m.id, remote })}>
-                                        Dismiss
-                                    </button>
-                                </div>
+                    <ChatComposer
+                        title={t.thread.title}
+                        value={body}
+                        disabled={busy || !body.trim() || blocked || needsConfirm}
+                        suggestions={candidates}
+                        insertPrefix={(prefix) =>
+                            setBody(
+                                (current) =>
+                                    current + (current && !current.endsWith(' ') ? ' ' : '') + prefix,
+                            )
+                        }
+                        change={(text) => {
+                            setBody(text);
+                            setConfirm(false);
+                        }}
+                        send={send}
+                        pick={(item) => {
+                            const str = item.display || '@' + item.name;
+                            setBody(body.slice(0, body.lastIndexOf(suggest![1])) + str + ' ');
+                            if (item.display) setRefs([...refs, item]);
+                            else setPicked([...picked, item]);
+                            setConfirm(false);
+                        }}
+                    >
+                        {active
+                            .filter((r: any) => !t.messages.some((msg: any) => msg.id === r.trigger))
+                            .map((r: any) => (
+                                <Button key={r.id} onClick={() => setRun(r.id)}>
+                                    <Activity />
+                                    {r.agent_name || r.name || 'Agent'} is working
+                                </Button>
                             ))}
-                            {[...m.repos, ...readOnlyRepos]
-                                .filter((r: any) => r.needs_transfer)
-                                .map((r: any) => (
-                                    <div className="notice warning" key={r.name}>
-                                        <GitBranch />
-                                        <span>
-                                            Hosted Git access paused for{' '}
-                                            <b>{r.read_only ? r.remote : r.name}</b>.
-                                        </span>
-                                        <button onClick={() => takeOver(r)}>Take over</button>
-                                    </div>
-                                ))}
-                            {conflicts.map((r: any) => (
-                                <div className="notice warning" key={r.name}>
+                        {(m.git_requests || []).map((remote: string) => (
+                            <Notice key={remote}>
+                                <span>
+                                    Git read access requested for <b>{remote}</b>{' '}
+                                    <TransportLabel url={remote} />
+                                </span>
+                                <details className="open:basis-full [&>summary]:inline-flex [&>summary>svg]:size-4 [&>span]:block [&>span]:mt-1 [&>span]:rounded-control [&>span]:bg-sidebar [&>span]:p-2">
+                                    <summary
+                                        title={gitRequestHelp}
+                                        aria-label="About this repository request"
+                                    >
+                                        <Info />
+                                    </summary>
+                                    <span>{gitRequestHelp}</span>
+                                </details>
+                                <Button onClick={() => attach(remote)}>Add to mission (read-only)</Button>
+                                <Button onClick={() => act('repo.dismiss', { mission: m.id, remote })}>
+                                    Dismiss
+                                </Button>
+                            </Notice>
+                        ))}
+                        {[...m.repos, ...readOnlyRepos]
+                            .filter((r: any) => r.needs_transfer)
+                            .map((r: any) => (
+                                <Notice tone="warning" key={r.name}>
                                     <GitBranch />
                                     <span>
-                                        <b>{r.name}</b> · {r.status.state}
+                                        Hosted Git access paused for <b>{r.read_only ? r.remote : r.name}</b>.
                                     </span>
-                                    <button onClick={() => act('repo.sync', { mission: m.id })}>
-                                        Refresh
-                                    </button>
-                                    {(r.status.dirty || r.status.state === 'diverged') &&
-                                        r.status.state !== 'unresolved merge' && (
-                                            <button onClick={() => wip(r, true)}>Commit to WIP branch</button>
-                                        )}
-                                </div>
+                                    <Button onClick={() => takeOver(r)}>Take over</Button>
+                                </Notice>
                             ))}
-                            {fresh.length > 0 && (
-                                <div className="notice">
-                                    <Users />
-                                    <span>
-                                        Give {fresh.map((x: any) => x.name).join(', ')} access to the entire
-                                        mission history?
-                                        {fresh.some((x: any) => x.private) &&
-                                            ' Everyone in this mission will also be able to use the invited private agent and any secrets the agent has.'}
-                                    </span>
-                                    <button onClick={() => setConfirm(true)}>
-                                        {confirm ? 'Approved' : 'Approve'}
-                                    </button>
-                                </div>
-                            )}
-                            {addedAgent && (
-                                <div className="notice">
-                                    This thread will include multiple agents. You can also start a separate
-                                    thread.
-                                </div>
-                            )}
-                            {links.length > 0 && (
-                                <div className="notice">
-                                    Referenced context can be shared with all current and future mission
-                                    members.
-                                </div>
-                            )}
-                            {blocked && (
-                                <div className="notice">
-                                    Your agent is working. Mention it to steer or{' '}
-                                    <button onClick={() => showRun(active[0].id)}>open activity</button>.
-                                </div>
-                            )}
-                            {addressed.some((p: any) => active.some((r: any) => r.agent === p.id)) && (
-                                <div className="notice">This message will steer the active run.</div>
-                            )}
-                            {error && (
-                                <p role="alert" className="error">
-                                    {error}
-                                </p>
-                            )}
-                        </div>
-                        <div className="composer">
-                            {candidates.length > 0 && (
-                                <div className="suggest">
-                                    {candidates.map((x: any) => (
-                                        <button
-                                            key={x.id}
-                                            onClick={() => {
-                                                const str = x.display || '@' + x.name;
-                                                setBody(
-                                                    body.slice(0, body.lastIndexOf(suggest![1])) + str + ' ',
-                                                );
-                                                if (x.display) setRefs([...refs, x]);
-                                                else setPicked([...picked, x]);
-                                                setConfirm(false);
-                                                input.current?.focus();
-                                            }}
-                                        >
-                                            {x.display ? <Hash /> : <Avatar small name={x.name} />}
-                                            <b>{x.display || x.name}</b>
-                                            {x.display && <span>{x.name}</span>}
-                                        </button>
-                                    ))}
-                                </div>
-                            )}
-                            <textarea
-                                ref={input}
-                                aria-label="Message"
-                                value={body}
-                                onChange={(e) => {
-                                    setBody(e.target.value);
-                                    setConfirm(false);
-                                }}
-                                onKeyDown={(e) => {
-                                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                                        e.preventDefault();
-                                        send();
-                                    }
-                                }}
-                                placeholder={'Message ' + t.thread.title + '…'}
-                            />
-                            <div className="composer-actions">
-                                <IconButton
-                                    title="Mention a teammate or agent"
-                                    onClick={() => {
-                                        setBody(body + (body && !body.endsWith(' ') ? ' ' : '') + '@');
-                                        input.current?.focus();
-                                    }}
-                                >
-                                    <AtSign />
-                                </IconButton>
-                                <IconButton
-                                    title="Link a mission"
-                                    onClick={() => {
-                                        setBody(body + (body && !body.endsWith(' ') ? ' ' : '') + '#');
-                                        input.current?.focus();
-                                    }}
-                                >
-                                    <Hash />
-                                </IconButton>
-                                <span className="spacer" />
-                                <button
-                                    className="send"
-                                    title="Send message"
-                                    aria-label="Send message"
-                                    disabled={busy || !body.trim() || blocked || needsConfirm}
-                                    onClick={send}
-                                >
-                                    <ArrowUp />
-                                </button>
-                            </div>
-                        </div>
-                    </div>
+                        {conflicts.map((r: any) => (
+                            <Notice tone="warning" key={r.name}>
+                                <GitBranch />
+                                <span>
+                                    <b>{r.name}</b> · {r.status.state}
+                                </span>
+                                <Button onClick={() => act('repo.sync', { mission: m.id })}>Refresh</Button>
+                                {(r.status.dirty || r.status.state === 'diverged') &&
+                                    r.status.state !== 'unresolved merge' && (
+                                        <Button onClick={() => wip(r, true)}>Commit to WIP branch</Button>
+                                    )}
+                            </Notice>
+                        ))}
+                        {fresh.length > 0 && (
+                            <Notice>
+                                <Users />
+                                <span>
+                                    Give {fresh.map((x: any) => x.name).join(', ')} access to the entire
+                                    mission history?
+                                    {fresh.some((x: any) => x.private) &&
+                                        ' Everyone in this mission will also be able to use the invited private agent and any secrets the agent has.'}
+                                </span>
+                                <Button onClick={() => setConfirm(true)}>
+                                    {confirm ? 'Approved' : 'Approve'}
+                                </Button>
+                            </Notice>
+                        )}
+                        {addedAgent && (
+                            <Notice>
+                                This thread will include multiple agents. You can also start a separate
+                                thread.
+                            </Notice>
+                        )}
+                        {links.length > 0 && (
+                            <Notice>
+                                Referenced context can be shared with all current and future mission members.
+                            </Notice>
+                        )}
+                        {blocked && (
+                            <Notice>
+                                Your agent is working. Mention it to steer or{' '}
+                                <Button onClick={() => showRun(active[0].id)}>open activity</Button>.
+                            </Notice>
+                        )}
+                        {addressed.some((p: any) => active.some((r: any) => r.agent === p.id)) && (
+                            <Notice>This message will steer the active run.</Notice>
+                        )}
+                        {error && <FieldError>{error}</FieldError>}
+                    </ChatComposer>
                 )}
             </section>
             {run ? (
                 <Working key={run} id={run} close={() => setRun('')} refresh={refresh} />
             ) : (
                 details && (
-                    <aside className="side-pane">
-                        <header className="pane-head">
+                    <Panel>
+                        <PanelHeader>
                             <Layers />
                             <b>Mission details</b>
                             <IconButton title="Close details" onClick={() => setDetails(false)}>
                                 <PanelRightClose />
                             </IconButton>
-                        </header>
-                        <div className="pane-content">
+                        </PanelHeader>
+                        <PanelBody>
                             <Section
                                 title="Repositories"
                                 action={
@@ -753,10 +627,13 @@ export function Mission({
                                 }
                             >
                                 {!m.repos.length && !readOnlyRepos.length && (
-                                    <p className="muted">No repositories attached.</p>
+                                    <p className="text-sm text-muted">No repositories attached.</p>
                                 )}
                                 {m.repos.map((r: any) => (
-                                    <div className="repo" key={r.name}>
+                                    <div
+                                        className="grid min-w-0 gap-2 border-b border-line py-2 last:border-0 [&>strong]:flex [&>strong]:items-center [&>strong]:gap-2 [&_svg]:size-4"
+                                        key={r.name}
+                                    >
                                         <strong>
                                             <GitBranch />
                                             {r.name}
@@ -769,43 +646,43 @@ export function Mission({
                                             {r.contributor_name && ' · Contributed by ' + r.contributor_name}{' '}
                                             <TransportLabel url={r.upstream} />
                                         </small>
-                                        {r.status.error && <p className="error">{r.status.error}</p>}
-                                        <div className="button-wrap">
-                                            <button onClick={() => act('repo.sync', { mission: m.id })}>
+                                        {r.status.error && <FieldError>{r.status.error}</FieldError>}
+                                        <Actions>
+                                            <Button onClick={() => act('repo.sync', { mission: m.id })}>
                                                 Refresh
-                                            </button>
-                                            <button onClick={() => wip(r)}>Commit WIP</button>
-                                            <button disabled={r.needs_transfer} onClick={() => wip(r, true)}>
+                                            </Button>
+                                            <Button onClick={() => wip(r)}>Commit WIP</Button>
+                                            <Button disabled={r.needs_transfer} onClick={() => wip(r, true)}>
                                                 WIP branch
-                                            </button>
-                                            <button
+                                            </Button>
+                                            <Button
                                                 disabled={r.needs_transfer || !r.connection}
                                                 onClick={() =>
                                                     act('repo.push', { mission: m.id, name: r.name })
                                                 }
                                             >
                                                 Push
-                                            </button>
-                                            <button onClick={() => takeOver(r)}>Take over</button>
+                                            </Button>
+                                            <Button onClick={() => takeOver(r)}>Take over</Button>
                                             {!r.needs_transfer && me.id === r.contributor && (
-                                                <button
+                                                <Button
                                                     onClick={() =>
                                                         act('repo.withdraw', { mission: m.id, name: r.name })
                                                     }
                                                 >
                                                     Withdraw my access
-                                                </button>
+                                                </Button>
                                             )}
                                             {r.recovery && !r.needs_transfer && (
-                                                <button
+                                                <Button
                                                     onClick={() =>
                                                         act('repo.return', { mission: m.id, name: r.name })
                                                     }
                                                 >
                                                     Return to {r.branch}
-                                                </button>
+                                                </Button>
                                             )}
-                                        </div>
+                                        </Actions>
                                     </div>
                                 ))}
                             </Section>
@@ -818,7 +695,10 @@ export function Mission({
                                 }
                             >
                                 {readOnlyRepos.map((r: any) => (
-                                    <div className="repo" key={r.name}>
+                                    <div
+                                        className="grid min-w-0 gap-2 border-b border-line py-2 last:border-0 [&>strong]:flex [&>strong]:items-center [&>strong]:gap-2 [&_svg]:size-4"
+                                        key={r.name}
+                                    >
                                         <strong>{r.remote}</strong>
                                         <small>
                                             {r.needs_transfer ? 'Needs transfer' : 'Read-only'}
@@ -826,25 +706,25 @@ export function Mission({
                                                 ' · Contributed by ' + r.contributor_name}{' '}
                                             <TransportLabel url={r.upstream} />
                                         </small>
-                                        <div className="button-wrap">
-                                            <button onClick={() => takeOver(r)}>Take over</button>
+                                        <Actions>
+                                            <Button onClick={() => takeOver(r)}>Take over</Button>
                                             {!r.needs_transfer && me.id === r.contributor && (
-                                                <button
+                                                <Button
                                                     onClick={() =>
                                                         act('repo.withdraw', { mission: m.id, name: r.name })
                                                     }
                                                 >
                                                     Withdraw my access
-                                                </button>
+                                                </Button>
                                             )}
-                                            <button
+                                            <Button
                                                 onClick={() =>
                                                     act('repo.remove', { mission: m.id, name: r.name })
                                                 }
                                             >
                                                 Detach
-                                            </button>
-                                        </div>
+                                            </Button>
+                                        </Actions>
                                     </div>
                                 ))}
                             </Section>
@@ -889,12 +769,15 @@ export function Mission({
                             >
                                 {membershipNotice && <p role="status">{membershipNotice}</p>}
                                 {members.map((p) => (
-                                    <div className="person" key={p.id}>
+                                    <div
+                                        className="flex flex-wrap items-center gap-2 py-1 text-sm [&>small]:ml-auto"
+                                        key={p.id}
+                                    >
                                         <Avatar name={p.name} small agent={p.kind === 'agent'} />
                                         <span>{p.name}</span>
                                         <small>{p.kind}</small>
                                         {p.kind !== 'agent' && (
-                                            <button
+                                            <Button
                                                 onClick={async () => {
                                                     const result = await act('member.remove', {
                                                         mission: m.id,
@@ -920,7 +803,7 @@ export function Mission({
                                                 }}
                                             >
                                                 Remove
-                                            </button>
+                                            </Button>
                                         )}
                                     </div>
                                 ))}
@@ -929,8 +812,8 @@ export function Mission({
                             <Section title="Local workspace">
                                 <code>rally open '#{m.id}'</code>
                             </Section>
-                        </div>
-                    </aside>
+                        </PanelBody>
+                    </Panel>
                 )
             )}
         </div>

@@ -1,60 +1,27 @@
-import { GitRoutes, TransportLabel } from './git-routing';
-import { GitConnections } from './git-connections';
-import { ModelSettings, ResourceAccess } from './access';
+import { TransportLabel } from './git-routing';
+import { ResourceAccess } from './access';
 import { Webhooks } from './triggers';
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { Bot, ChevronRight, GitBranch, Library, Play, Plus, Webhook, X } from 'lucide-react';
+import { api } from './api';
+import { choice, options, required } from './forms';
+import { IconButton, Actions, Button, RowButton } from './components/controls';
 import {
-    Bell,
-    Bot,
-    Boxes,
-    ChevronRight,
-    Clock3,
-    Code2,
-    GitBranch,
-    KeyRound,
-    Library,
-    Link,
-    Play,
-    Plus,
-    RefreshCw,
-    Users,
-    Webhook,
-    X,
-} from 'lucide-react';
-import {
-    api,
-    Avatar,
-    Body,
-    choice,
-    Data,
+    FieldError,
     EmptyState,
-    Form,
-    IconButton,
-    options,
-    required,
     Section,
-} from './ui';
+    Page,
+    PageHeader,
+    Panel,
+    PanelBody,
+    PanelHeader,
+} from './components/layout';
+import { Body } from './components/markdown';
 
 const skillFields = [
     required('name', 'Skill name'),
     required('description', 'Description'),
     required('body', 'Instructions', 'markdown'),
-];
-const accountRoles = [
-    { value: 'member', label: 'Member' },
-    { value: 'admin', label: 'Admin' },
-];
-const statusFields = [
-    required('name', 'Status name'),
-    {
-        key: 'color',
-        label: 'Color',
-        type: 'swatches',
-        options: ['slate', 'blue', 'teal', 'amber', 'violet', 'rose', 'green'].map((value) => ({
-            value,
-            label: value[0].toUpperCase() + value.slice(1),
-        })),
-    },
 ];
 export const roleFields = [
     required('name', 'Agent handle'),
@@ -72,7 +39,7 @@ export const routineFields = [
     { key: 'triggers', label: 'Triggers', type: 'triggers' },
     { key: 'repos', label: 'Workspace repositories', type: 'repositories' },
 ];
-export function Manage({ page, data, edit, act, user, revision, refresh, exit }: any) {
+export function Manage({ page, data, edit, act, user, revision, refresh }: any) {
     const [selected, setSelected] = useState(''),
         [details, setDetails] = useState<any>(null),
         [error, setError] = useState('');
@@ -133,286 +100,14 @@ export function Manage({ page, data, edit, act, user, revision, refresh, exit }:
                 submit: 'Create routine',
             });
     };
-    const [preferences, setPreferences] = useState<Record<string, boolean>>({});
-    useEffect(() => {
-        if (page === 'Settings')
-            api('inbox.settings')
-                .then(setPreferences)
-                .catch((e) => setError(e.message));
-    }, [page]);
-    async function push() {
-        try {
-            const reg = await navigator.serviceWorker.ready;
-            const existing = await reg.pushManager.getSubscription();
-            if (existing) {
-                await api('device.unsubscribe', { endpoint: existing.endpoint });
-                await existing.unsubscribe();
-                setError('Push disabled on this device.');
-                return;
-            }
-            const { key } = await api('device.key');
-            if (!key) throw Error('Set the server VAPID keys to enable push notifications.');
-            const permission = await Notification.requestPermission();
-            if (permission !== 'granted') throw Error('Push permission was not granted.');
-            const raw = atob(key.replace(/-/g, '+').replace(/_/g, '/'));
-            const bytes = Uint8Array.from(raw, (c) => c.charCodeAt(0));
-            const sub = await reg.pushManager.subscribe({
-                userVisibleOnly: true,
-                applicationServerKey: bytes,
-            });
-            await api('device.subscribe', { subscription: sub.toJSON() });
-            setError('Push enabled on this device.');
-        } catch (e: any) {
-            setError(e.message);
-        }
-    }
-    if (page === 'Settings')
-        return (
-            <div className="page settings-page">
-                <h1>Settings</h1>
-                <GitConnections revision={revision} edit={edit} />
-                {(user.owner || user.admin) && <GitRoutes edit={edit} revision={revision} />}
-                {(user.owner || user.admin) && <ModelSettings />}
-                <Section title="Account">
-                    <div className="setting-row">
-                        <Avatar name={user.name} />
-                        <div>
-                            <b>{user.name}</b>
-                            <small>
-                                {user.owner ? 'Organisation owner' : user.admin ? 'Admin' : 'Member'}
-                            </small>
-                        </div>
-                    </div>
-                    <button
-                        onClick={() =>
-                            edit({
-                                title: 'Create CLI token',
-                                op: 'token.create',
-                                fields: [required('name', 'Token name')],
-                                reveal: 'token',
-                            })
-                        }
-                    >
-                        <KeyRound />
-                        Create CLI token
-                    </button>
-                    <button onClick={push}>
-                        <Bell />
-                        Toggle push on this device
-                    </button>
-                    <button onClick={exit}>Sign out</button>
-                    {error && <p role="status">{error}</p>}
-                </Section>
-                <Section title="Push notifications">
-                    {Object.entries({
-                        mentions: 'Direct mentions',
-                        questions: 'Agent questions',
-                        outcomes: 'Agent outcomes',
-                        following: 'Followed threads',
-                    }).map(([key, label]) => (
-                        <label key={key} className="push-preference">
-                            <input
-                                type="checkbox"
-                                checked={preferences[key] ?? true}
-                                onChange={async (event) => {
-                                    try {
-                                        setPreferences(
-                                            await api('inbox.settings', {
-                                                settings: { [key]: event.target.checked },
-                                            }),
-                                        );
-                                    } catch (e: any) {
-                                        setError(e.message);
-                                    }
-                                }}
-                            />
-                            {label}
-                        </label>
-                    ))}
-                    <small>Applies to all your subscribed devices.</small>
-                </Section>
-                {(user.owner || user.admin) && (
-                    <Section
-                        title="Mission statuses"
-                        action={
-                            <button
-                                onClick={() =>
-                                    edit({
-                                        title: 'New mission status',
-                                        op: 'status.create',
-                                        fields: statusFields,
-                                        submit: 'Create status',
-                                    })
-                                }
-                            >
-                                <Plus />
-                                New status
-                            </button>
-                        }
-                    >
-                        {data.statuses.map((status: any) => (
-                            <div className="setting-line" key={status.id}>
-                                <i className={'status-dot ' + status.color} />
-                                <strong>{status.name}</strong>
-                                {status.id === 'open' && <small>Initial status</small>}
-                                <span className="spacer" />
-                                <button
-                                    onClick={() =>
-                                        edit({
-                                            title: 'Edit mission status',
-                                            op: 'status.update',
-                                            initial: {
-                                                status: status.id,
-                                                name: status.name,
-                                                color: status.color,
-                                            },
-                                            fields: statusFields,
-                                        })
-                                    }
-                                >
-                                    Edit
-                                </button>
-                                {status.id !== 'open' && (
-                                    <button onClick={() => act('status.remove', { status: status.id })}>
-                                        Remove
-                                    </button>
-                                )}
-                            </div>
-                        ))}
-                    </Section>
-                )}
-                {user.owner && (
-                    <Section title="Account roles">
-                        {data.people
-                            .filter((p: any) => p.kind === 'user')
-                            .map((p: any) => (
-                                <div key={p.id} className="setting-line">
-                                    <Avatar name={p.name} small />
-                                    <strong>{p.name}</strong>
-                                    <span className="spacer" />
-                                    {p.owner ? (
-                                        <small>Organisation owner</small>
-                                    ) : (
-                                        <select
-                                            aria-label={'Role for ' + p.name}
-                                            value={p.admin ? 'admin' : 'member'}
-                                            onChange={(e) =>
-                                                act('account.role', { person: p.id, role: e.target.value })
-                                            }
-                                        >
-                                            {accountRoles.map((r) => (
-                                                <option key={r.value} value={r.value}>
-                                                    {r.label}
-                                                </option>
-                                            ))}
-                                        </select>
-                                    )}
-                                </div>
-                            ))}
-                    </Section>
-                )}
-                {(user.owner || user.admin) && (
-                    <Section title="Organisation">
-                        <div className="button-wrap">
-                            {user.owner && (
-                                <button
-                                    onClick={() =>
-                                        edit({
-                                            title: 'Invite a teammate',
-                                            op: 'account.invite',
-                                            fields: [
-                                                required('email', 'Email', 'email'),
-                                                choice('role', 'Account role', accountRoles),
-                                            ],
-                                            reveal: 'code',
-                                        })
-                                    }
-                                >
-                                    Invite user
-                                </button>
-                            )}
-                            <button
-                                onClick={() =>
-                                    edit({
-                                        title: 'Create service account',
-                                        op: 'account.service',
-                                        fields: [required('name', 'Account name')],
-                                        reveal: 'token',
-                                    })
-                                }
-                            >
-                                New service account
-                            </button>
-                            <button
-                                onClick={() =>
-                                    edit({
-                                        title: 'Create group',
-                                        op: 'group.create',
-                                        fields: [required('name', 'Group name')],
-                                    })
-                                }
-                            >
-                                New group
-                            </button>
-                        </div>
-                        {data.groups.map((g: any) => (
-                            <div className="list-row" key={g.id}>
-                                <Users />
-                                <div>
-                                    <b>{g.name}</b>
-                                    <small>{g.members.length} members</small>
-                                </div>
-                                <button
-                                    onClick={() =>
-                                        edit({
-                                            title: 'Add group member',
-                                            op: 'group.add',
-                                            initial: { group: g.id },
-                                            fields: [choice('person', 'User', options(data.people))],
-                                        })
-                                    }
-                                >
-                                    Add
-                                </button>
-                                {g.members.length > 0 && (
-                                    <button
-                                        onClick={() =>
-                                            edit({
-                                                title: 'Remove group member',
-                                                op: 'group.remove',
-                                                initial: { group: g.id },
-                                                fields: [
-                                                    choice(
-                                                        'person',
-                                                        'User',
-                                                        options(
-                                                            data.people.filter((p: any) =>
-                                                                g.members.includes(p.id),
-                                                            ),
-                                                        ),
-                                                    ),
-                                                ],
-                                            })
-                                        }
-                                    >
-                                        Remove
-                                    </button>
-                                )}
-                            </div>
-                        ))}
-                    </Section>
-                )}
-            </div>
-        );
     const icon = page === 'Agents' ? <Bot /> : page === 'Skills' ? <Library /> : <Webhook />;
     return (
-        <div className="management">
-            <section className="page">
-                <div className="page-title">
-                    <h1>{page}</h1>
-                    <div className="button-wrap">
+        <div className="flex min-h-0 min-w-0 flex-1">
+            <Page>
+                <PageHeader title={page}>
+                    <Actions>
                         {page === 'Skills' && (
-                            <button
+                            <Button
                                 onClick={() =>
                                     edit({
                                         title: 'Import skill from Git',
@@ -438,28 +133,31 @@ export function Manage({ page, data, edit, act, user, revision, refresh, exit }:
                             >
                                 <GitBranch />
                                 Import
-                            </button>
+                            </Button>
                         )}
-                        <button className="primary" onClick={add}>
+                        <Button tone="primary" onClick={add}>
                             <Plus />
                             {page === 'Agents'
                                 ? 'New agent'
                                 : page === 'Skills'
                                   ? 'New skill'
                                   : 'New routine'}
-                        </button>
-                    </div>
-                </div>
+                        </Button>
+                    </Actions>
+                </PageHeader>
                 {page === 'Routines' && <Webhooks edit={edit} revision={revision} act={act} />}
-                <div className="resource-list">
+                <div className="divide-y divide-line/75">
                     {rows.map((r: any) => (
-                        <button
+                        <RowButton
                             key={r.id}
-                            className={'resource-row ' + (selected === r.id ? 'selected' : '')}
+                            aria-current={selected === r.id ? 'true' : undefined}
+                            className="resource-row"
                             onClick={() => setSelected(r.id)}
                         >
-                            <span className="resource-icon">{icon}</span>
-                            <span>
+                            <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-selection text-accent [&>svg]:size-4">
+                                {icon}
+                            </span>
+                            <span className="grid min-w-0 gap-0.5">
                                 <b>{r.name}</b>
                                 <small>
                                     {r.model ||
@@ -473,29 +171,29 @@ export function Manage({ page, data, edit, act, user, revision, refresh, exit }:
                                               : 'Disabled')}
                                 </small>
                             </span>
-                            <ChevronRight size={15} />
-                        </button>
+                            <ChevronRight className="ms-auto text-muted" />
+                        </RowButton>
                     ))}
                     {!rows.length && (
                         <EmptyState icon={icon} title={`No ${page.toLowerCase()} yet`}>
-                            <button onClick={add}>
+                            <Button onClick={add}>
                                 Create{' '}
                                 {page === 'Agents' ? 'an agent' : page === 'Skills' ? 'a skill' : 'a routine'}
-                            </button>
+                            </Button>
                         </EmptyState>
                     )}
                 </div>
-            </section>
+            </Page>
             {selected && details?.id === selected && (
-                <aside className="side-pane">
-                    <header className="pane-head">
+                <Panel>
+                    <PanelHeader>
                         {icon}
                         <b>{details.name}</b>
                         <IconButton title="Close details" onClick={() => setSelected('')}>
                             <X />
                         </IconButton>
-                    </header>
-                    <div className="pane-content">
+                    </PanelHeader>
+                    <PanelBody>
                         {page === 'Agents' ? (
                             <>
                                 <Section title="Model">
@@ -508,7 +206,7 @@ export function Manage({ page, data, edit, act, user, revision, refresh, exit }:
                                     <Body text={details.instructions} />
                                 </Section>
                                 {(details.creator === user.id || user.owner || user.admin) && (
-                                    <button
+                                    <Button
                                         onClick={() =>
                                             edit({
                                                 title: 'Edit agent',
@@ -519,7 +217,7 @@ export function Manage({ page, data, edit, act, user, revision, refresh, exit }:
                                         }
                                     >
                                         Edit agent
-                                    </button>
+                                    </Button>
                                 )}
                             </>
                         ) : page === 'Skills' ? (
@@ -529,7 +227,7 @@ export function Manage({ page, data, edit, act, user, revision, refresh, exit }:
                                     <Body text={details.body} />
                                 </Section>
                                 {details.remote ? (
-                                    <section className="metadata">
+                                    <section className="grid gap-2 text-sm text-muted">
                                         {details.remote} <TransportLabel url={details.upstream} />
                                         <br />
                                         {details.revision?.slice(0, 12)}
@@ -543,7 +241,7 @@ export function Manage({ page, data, edit, act, user, revision, refresh, exit }:
                                             </p>
                                         )}
                                         {(details.creator === user.id || user.owner || user.admin) && (
-                                            <button
+                                            <Button
                                                 onClick={() =>
                                                     edit({
                                                         title: 'Reconnect Git skill',
@@ -563,11 +261,11 @@ export function Manage({ page, data, edit, act, user, revision, refresh, exit }:
                                                 }
                                             >
                                                 Reconnect Git source
-                                            </button>
+                                            </Button>
                                         )}
                                     </section>
                                 ) : (
-                                    <button
+                                    <Button
                                         onClick={() =>
                                             edit({
                                                 title: 'Edit skill',
@@ -583,9 +281,9 @@ export function Manage({ page, data, edit, act, user, revision, refresh, exit }:
                                         }
                                     >
                                         Edit skill
-                                    </button>
+                                    </Button>
                                 )}
-                                <button
+                                <Button
                                     onClick={() =>
                                         edit({
                                             title: 'Attach skill',
@@ -612,7 +310,7 @@ export function Manage({ page, data, edit, act, user, revision, refresh, exit }:
                                     }
                                 >
                                     Attach to agent or mission
-                                </button>
+                                </Button>
                             </>
                         ) : (
                             <>
@@ -623,12 +321,12 @@ export function Manage({ page, data, edit, act, user, revision, refresh, exit }:
                                         {details.enabled ? 'Enabled' : 'Disabled'}
                                     </small>
                                 </Section>
-                                <div className="button-wrap">
-                                    <button onClick={() => act('routine.trigger', { routine: selected })}>
+                                <Actions>
+                                    <Button onClick={() => act('routine.trigger', { routine: selected })}>
                                         <Play />
                                         Run now
-                                    </button>
-                                    <button
+                                    </Button>
+                                    <Button
                                         onClick={() =>
                                             act('routine.' + (details.enabled ? 'disable' : 'enable'), {
                                                 routine: selected,
@@ -636,8 +334,8 @@ export function Manage({ page, data, edit, act, user, revision, refresh, exit }:
                                         }
                                     >
                                         {details.enabled ? 'Disable' : 'Enable'}
-                                    </button>
-                                    <button
+                                    </Button>
+                                    <Button
                                         onClick={() =>
                                             edit({
                                                 title: 'Edit routine',
@@ -651,10 +349,10 @@ export function Manage({ page, data, edit, act, user, revision, refresh, exit }:
                                         }
                                     >
                                         Edit
-                                    </button>
-                                </div>
+                                    </Button>
+                                </Actions>
                                 {(user.admin || user.owner) && (
-                                    <button
+                                    <Button
                                         onClick={async () => {
                                             try {
                                                 const { hooks } = await api('routine.transfer-preview', {
@@ -709,9 +407,9 @@ export function Manage({ page, data, edit, act, user, revision, refresh, exit }:
                                         }}
                                     >
                                         Transfer ownership
-                                    </button>
+                                    </Button>
                                 )}
-                                {error && <p role="alert">{error}</p>}
+                                {error && <FieldError>{error}</FieldError>}
                                 <Section title="Recent runs">
                                     {details.jobs.map((j: any) => (
                                         <details key={j.id}>
@@ -734,8 +432,8 @@ export function Manage({ page, data, edit, act, user, revision, refresh, exit }:
                                     refresh={refresh}
                                 />
                             )}
-                    </div>
-                </aside>
+                    </PanelBody>
+                </Panel>
             )}
         </div>
     );

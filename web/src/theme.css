@@ -1,0 +1,93 @@
+@import 'tailwindcss' source('./');
+
+@font-face {
+    font-family: Geist;
+    src: url('@fontsource-variable/geist/files/geist-latin-wght-normal.woff2') format('woff2');
+    font-weight: 100 900;
+    font-display: swap;
+}
+
+@theme {
+    --font-sans: Geist, system-ui, sans-serif;
+    --color-canvas: #18191e;
+    --color-sidebar: #131418;
+    --color-surface: #202126;
+    --color-elevated: #28292f;
+    --color-hover: #303139;
+    --color-line: #33343c;
+    --color-control: #454650;
+    --color-ink: #f0eff4;
+    --color-secondary: #c8c7d0;
+    --color-muted: #a09faa;
+    --color-accent: #c2b3ff;
+    --color-on-accent: #251c36;
+    --color-selection: #332e40;
+    --color-info: #beb1ee;
+    --color-warning: #e7be84;
+    --color-danger: #eea1aa;
+    --color-slate-mark: #a2a5b5;
+    --color-violet-mark: #ac96ee;
+    --color-amber-mark: #e4b66e;
+    --color-rose-mark: #df8da7;
+    --color-teal-mark: #75bcbe;
+    --color-green-mark: #8cc398;
+    --color-blue-mark: #87ade1;
+    --radius-control: 0.5rem;
+    --radius-panel: 0.875rem;
+    --shadow-panel: 0 12px 40px rgb(0 0 0 / 0.28), 0 2px 5px rgb(0 0 0 / 0.12);
+    --container-thread: 48rem;
+    --breakpoint-workspace: 761px;
+}
+
+@layer base {
+    :root {
+        color-scheme: dark;
+        @apply bg-canvas font-sans text-ink antialiased;
+    }
+    body {
+        @apply text-sm;
+    }
+    h1 {
+        @apply text-balance text-3xl leading-tight font-semibold tracking-tight;
+    }
+    h2 {
+        @apply text-lg font-semibold tracking-tight;
+    }
+    h3,
+    h4 {
+        @apply font-semibold;
+    }
+    small {
+        @apply text-xs text-muted;
+    }
+    code,
+    pre,
+    kbd {
+        @apply font-mono;
+    }
+    pre {
+        @apply max-w-full overflow-auto rounded-control bg-sidebar p-3 text-xs whitespace-pre-wrap wrap-anywhere;
+    }
+    a {
+        @apply text-accent;
+    }
+    button:enabled,
+    summary,
+    select:enabled {
+        @apply cursor-pointer;
+    }
+    :where(button, a, summary, input, select, textarea):focus-visible {
+        @apply outline-2 outline-offset-2 outline-accent;
+    }
+}
+
+@utility safe-x {
+    padding-inline: max(var(--gutter, 1rem), env(safe-area-inset-left))
+        max(var(--gutter, 1rem), env(safe-area-inset-right));
+}
+@utility safe-top {
+    padding-top: env(safe-area-inset-top);
+}
+@utility safe-bottom {
+    padding-bottom: max(var(--bottom-gap, 1rem), env(safe-area-inset-bottom));
+}
