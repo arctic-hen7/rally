@@ -1,0 +1,3 @@
+- Follow all existing repository conventions and integrate with repo style and systems when adding new features/fixes
+- Act as though you own this code, and the user owns the requirements: synthesise the code elegantly, keep things DRY, don't bolt on patches and new features
+- Unless instructed otherwise, commit your changes as `Codex <codex@example.com>` (use same domain as `git config user.email` unless instructed otherwise) using Conventional Commits as you go, without pushing
