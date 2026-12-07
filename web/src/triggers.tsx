@@ -1,6 +1,5 @@
-import { GitAccess } from './git-connections';
 import { useEffect, useState } from 'react';
-import { ChevronRight, Clock3, GitBranch, Plus, X, Webhook } from 'lucide-react';
+import { ChevronRight, Clock3, Plus, X, Webhook } from 'lucide-react';
 import { api } from './api';
 import { required } from './forms';
 import { IconButton, Actions, Button, RowButton, Input, Select, FieldLabel } from './components/controls';
@@ -99,116 +98,6 @@ function Schedule({ value, change }: { value: Trigger; change: (t: Trigger) => v
         </>
     );
 }
-type Checkout = {
-    name: string;
-    remote: string;
-    branch: string;
-    connection?: string;
-    confirm?: boolean;
-    needs_connection?: boolean;
-};
-
-export function RepositoryEditor({
-    value,
-    change,
-    share,
-}: {
-    share?: boolean;
-    value: Checkout[];
-    change: (v: Checkout[]) => void;
-}) {
-    function update(index: number, field: keyof Checkout, text: string) {
-        change(
-            value.map((repo, i) =>
-                i === index
-                    ? {
-                          ...repo,
-                          ...(field === 'remote' ? { connection: undefined, confirm: false } : {}),
-                          [field]: text,
-                      }
-                    : repo,
-            ),
-        );
-    }
-    return (
-        <section className="grid min-w-0 gap-3">
-            <h3>Workspace repositories</h3>
-            {value.map((repo, index) => (
-                <FieldGroup key={index}>
-                    <header>
-                        <GitBranch />
-                        <b>{repo.name || 'New checkout'}</b>
-                        <span className="flex-1" />
-                        <IconButton
-                            title="Remove checkout"
-                            onClick={() => change(value.filter((_, i) => i !== index))}
-                        >
-                            <X />
-                        </IconButton>
-                    </header>
-                    <FieldLabel>
-                        Git remote
-                        <Input
-                            required
-                            placeholder="https://git.example.org/team/scripts.git"
-                            value={repo.remote}
-                            onChange={(e) => update(index, 'remote', e.target.value)}
-                        />
-                    </FieldLabel>
-                    <GitAccess
-                        remote={repo.remote}
-                        connection={repo.connection}
-                        confirmed={repo.confirm}
-                        pending={repo.needs_connection}
-                        share={share}
-                        change={(connection, confirm) =>
-                            change(
-                                value.map((r, i) =>
-                                    i === index
-                                        ? {
-                                              ...r,
-                                              connection: connection || undefined,
-                                              confirm,
-                                              needs_connection: false,
-                                          }
-                                        : r,
-                                ),
-                            )
-                        }
-                    />
-                    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-3">
-                        <FieldLabel>
-                            Checkout directory
-                            <Input
-                                required
-                                placeholder="scripts"
-                                value={repo.name}
-                                onChange={(e) => update(index, 'name', e.target.value)}
-                            />
-                        </FieldLabel>
-                        <FieldLabel>
-                            Branch
-                            <Input
-                                required
-                                value={repo.branch}
-                                onChange={(e) => update(index, 'branch', e.target.value)}
-                            />
-                        </FieldLabel>
-                    </div>
-                </FieldGroup>
-            ))}
-            <Actions>
-                <Button
-                    type="button"
-                    onClick={() => change([...value, { name: '', remote: '', branch: 'main' }])}
-                >
-                    <Plus /> Add repository
-                </Button>
-            </Actions>
-        </section>
-    );
-}
-
 export function TriggerEditor({ value, change }: { value: Trigger[]; change: (v: Trigger[]) => void }) {
     const [hooks, setHooks] = useState<Hook[]>([]);
     const [error, setError] = useState('');

@@ -4,7 +4,7 @@ Open **Settings → Git connections → New connection**. Enter a display name, 
 
 ## Share a repository with a mission
 
-Add repositories when creating a mission or open **Mission details → Repositories → Add repository**. Choose a checkout directory, branch and connection. Confirming delegates that repository's Git access to the mission. Every current and future member, including hosted agents, can perform the Git operations your forge account permits on that repository. Forge branch protections still apply. The initial check verifies that the chosen account can read the branch. The forge checks write permission on each push.
+Add repositories when creating a mission or open **Mission details → Repositories → Add repository**. Rally names the checkout directory after the repository and selects your first connection for its origin. Change either if needed; two repositories in the same mission can't share a directory. Confirming delegates that repository's Git access to the mission. Every current and future member, including hosted agents, can perform the Git operations your forge account permits on that repository. Forge branch protections still apply. The initial check verifies that the chosen account can read the branch. The forge checks write permission on each push.
 
 The hosted checkout's `origin` points to Rally. Rally looks up the repository's current connection for each Git smart HTTP request and authenticates to the configured upstream. Worker processes receive a temporary Rally credential scoped to their workspace. Rally stores forge tokens encrypted alongside other encrypted database values. You can inspect where a connection is used, replace its token or disconnect it in Settings.
 

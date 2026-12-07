@@ -1,6 +1,6 @@
 import { Actions, Button, RowButton, Select, CheckLabel, FieldLabel } from './components/controls';
 import { TransportLabel, TransportWarning } from './git-routing';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { GitBranch, Plus } from 'lucide-react';
 import { api } from './api';
 import { type Form, required } from './forms';
@@ -8,6 +8,10 @@ import { FieldError, Section, FieldGroup } from './components/layout';
 
 type Connection = { id: string; name: string; username: string; origin: string };
 type Usage = { type: string; target: string; name: string };
+
+// Access to a remote. An undecided connection (undefined, as opposed to '' for
+// anonymous) becomes the first of your connections for the remote's origin;
+// with `keep`, a saved record's access stands until its remote changes.
 export function GitAccess({
     remote,
     connection,
@@ -15,6 +19,7 @@ export function GitAccess({
     share,
     pending,
     readOnly,
+    keep,
     change,
 }: {
     remote: string;
@@ -23,6 +28,7 @@ export function GitAccess({
     share?: boolean;
     pending?: boolean;
     readOnly?: boolean;
+    keep?: boolean;
     change: (connection: string, confirm: boolean) => void;
 }) {
     const [list, setList] = useState<Connection[]>([]);
@@ -57,6 +63,12 @@ export function GitAccess({
     } catch {}
     const resolving = !!remote && !resolved;
     const matches = list.filter((c) => c.origin === origin);
+    const saved = useRef(remote);
+    const inferred =
+        connection === undefined && !(keep && remote === saved.current) ? matches[0]?.id : undefined;
+    useEffect(() => {
+        if (inferred) change(inferred, false);
+    }, [inferred]);
     return (
         <div className="grid min-w-0 gap-2 text-[13px] font-medium text-secondary">
             <TransportWarning url={resolved} credentials={!!connection} />

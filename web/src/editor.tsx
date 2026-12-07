@@ -13,7 +13,8 @@ import {
 import { ArrowLeft, Check, Copy, LoaderCircle } from 'lucide-react';
 import { RouteFields, TransportWarning } from './git-routing';
 import { GitAccess } from './git-connections';
-import { RepositoryEditor, TriggerEditor } from './triggers';
+import { TriggerEditor } from './triggers';
+import { CheckoutFields, RepositoryEditor, type Checkout } from './repositories';
 import { api, confirmMembershipChange, type Data } from './api';
 import type { Field, Form } from './forms';
 import { ModelFields } from './models';
@@ -149,9 +150,19 @@ function EditorField({
         case 'repositories':
             return (
                 <RepositoryEditor
+                    title={label}
                     share={form.op?.startsWith('mission.')}
                     value={value || []}
                     change={setValue}
+                />
+            );
+        case 'checkout':
+            return (
+                <CheckoutFields
+                    repo={data as Checkout}
+                    taken={field.taken ?? []}
+                    share
+                    change={(repo) => setData((current) => ({ ...current, ...repo }))}
                 />
             );
         case 'git-access':

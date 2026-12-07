@@ -12,6 +12,8 @@ export type Field = {
     required?: boolean;
     options?: { value: string; label: string }[];
     models?: Model[];
+    // Names already used in the field's scope, such as a mission's checkout directories
+    taken?: string[];
 };
 export type Form = {
     title: string;

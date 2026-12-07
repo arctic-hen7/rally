@@ -112,10 +112,12 @@ export function MissionDetails({
                                     op: 'repo.add',
                                     initial: { mission: m.id, branch: 'main' },
                                     fields: [
-                                        required('name', 'Checkout directory'),
-                                        required('remote', 'Git remote'),
-                                        { key: 'connection', label: 'Git connection', type: 'git-access' },
-                                        required('branch', 'Branch'),
+                                        {
+                                            key: 'repo',
+                                            label: 'Repository',
+                                            type: 'checkout',
+                                            taken: m.repos.map((r: any) => r.name),
+                                        },
                                     ],
                                 })
                             }
