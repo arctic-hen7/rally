@@ -70,6 +70,28 @@ async fn post(app: &App, a: &Actor, d: &Value) -> Result<Value> {
     Ok(result)
 }
 
+async fn linked_sources(
+    app: &App,
+    a: &Actor,
+    refs: &Value,
+    grants: &mut Value,
+) -> Result<Vec<Value>> {
+    let mut links = Vec::new();
+    for reference in strings(refs) {
+        let linked = thread(app, a, &json!({"thread":reference}), false).await?;
+        let key = if reference.contains(':') || reference.trim_start_matches('#').starts_with("th_")
+        {
+            field(&linked, "id")?
+        } else {
+            field(&linked, "mission")?
+        };
+        policy::require(app, a, "read", key).await?;
+        grants[key] = json!(a.uid);
+        links.push(json!({"label":reference,"target":key}));
+    }
+    Ok(links)
+}
+
 pub(super) async fn post_hosted(
     app: &App,
     a: &Actor,
@@ -216,20 +238,7 @@ pub(super) async fn post_hosted(
     } else {
         (vec![a.uid.clone()], json!({}))
     };
-    let mut links = Vec::new();
-    for reference in strings(&d["refs"]) {
-        let refdata = json!({"thread":reference});
-        let linked = thread(app, a, &refdata, false).await?;
-        policy::require(app, a, "read", field(&linked, "id")?).await?;
-        let key = if reference.contains(':') || reference.starts_with("th_") {
-            field(&linked, "id")?
-        } else {
-            field(&linked, "mission")?
-        };
-        policy::require(app, a, "read", key).await?;
-        grants[key] = json!(a.uid);
-        links.push(json!({"label":reference,"target":key}));
-    }
+    let links = linked_sources(app, a, &d["refs"], &mut grants).await?;
     sqlx::query("UPDATE messages SET links=$2 WHERE id=$1")
         .bind(msg)
         .bind(json!(links))
@@ -336,20 +345,10 @@ async fn steer_side(app: &App, a: &Actor, rid: &str, d: &Value) -> Result<Value>
     let mut tx = app.db.begin().await?;
     let row=sqlx::query("SELECT r.working_thread,t.mission,s.thread FROM runs r JOIN sessions s ON s.id=r.session JOIN threads t ON t.id=s.thread WHERE r.id=$1 AND r.status IN ('queued','working','interrupted','continuing') AND can_chat($2,s.thread) FOR UPDATE OF r").bind(rid).bind(&a.uid).fetch_optional(&mut *tx).await?.ok_or_else(||anyhow::anyhow!("Run ended or inaccessible"))?;
     policy::require(app, a, "run.steer", row.get("thread")).await?;
-    policy::require(app, a, "run.steer", row.get("thread")).await?;
     let tid: Option<String> = row.get("working_thread");
     let tid = tid.ok_or_else(|| anyhow::anyhow!("Run has no working conversation"))?;
     let mut grants = json!({});
-    for reference in strings(&d["refs"]) {
-        let linked = thread(app, a, &json!({"thread":reference}), false).await?;
-        let key = if reference.contains(':') || reference.starts_with("th_") {
-            field(&linked, "id")?
-        } else {
-            field(&linked, "mission")?
-        };
-        policy::require(app, a, "read", key).await?;
-        grants[key] = json!(a.uid);
-    }
+    let links = linked_sources(app, a, &d["refs"], &mut grants).await?;
     let msg = message(
         &mut tx,
         &tid,
@@ -361,12 +360,12 @@ async fn steer_side(app: &App, a: &Actor, rid: &str, d: &Value) -> Result<Value>
     )
     .await?
     .unwrap();
-    if d["silent"] == true {
-        sqlx::query("UPDATE messages SET silent=true WHERE id=$1")
-            .bind(msg)
-            .execute(&mut *tx)
-            .await?;
-    }
+    sqlx::query("UPDATE messages SET links=$2,silent=$3 WHERE id=$1")
+        .bind(msg)
+        .bind(json!(links))
+        .bind(d["silent"] == true)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("UPDATE runs SET readers=ARRAY(SELECT DISTINCT unnest(readers || ARRAY[$2::text])),grants=grants||$3 WHERE id=$1").bind(rid).bind(&a.uid).bind(grants).execute(&mut *tx).await?;
     sqlx::query("INSERT INTO run_inputs(run,message,kind) VALUES($1,$2,'steer')")
         .bind(rid)

@@ -207,6 +207,22 @@ pub async fn refresh(app: &App) -> Result<()> {
     Ok(())
 }
 
+pub async fn attachment_target(app: &App, a: &Actor, reference: &str) -> Result<String> {
+    let input = reference.trim_start_matches('#');
+    let agent: Option<String> = sqlx::query_scalar(
+        "SELECT id FROM agents WHERE id=$1 OR name=$1 ORDER BY (id=$1) DESC LIMIT 1",
+    )
+    .bind(input.trim_start_matches('@'))
+    .fetch_optional(&app.db)
+    .await?;
+    if let Some(agent) = agent {
+        access::manager(app, a, &agent).await?;
+        Ok(agent)
+    } else {
+        mission(app, a, input).await
+    }
+}
+
 pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
     match op{
         "skill.list"=>rows(&app.db,"SELECT to_jsonb(s)-'files'-'body' FROM skills s WHERE can_discover($1,id) ORDER BY name",&[&a.uid]).await,
@@ -259,17 +275,14 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
             Ok(json!({"ok":true}))
         }
         "skill.attach"|"skill.detach"=>{
-            let input=field(d,"target")?.trim_start_matches('#');
-            let target=if let Some(agent)=sqlx::query("SELECT id,creator FROM agents WHERE id=$1 OR name=$1").bind(input.trim_start_matches('@')).fetch_optional(&app.db).await?{
-                if !(a.owner || a.admin) && agent.get::<String,_>("creator")!=a.uid{bail!("Access denied");}agent.get("id")
-            }else{mission(app,a,input).await?};
+            let target=field(d,"target")?;
             let sid:String=sqlx::query_scalar("SELECT id FROM skills WHERE id=$1 OR name=$1").bind(field(d,"skill")?).fetch_one(&app.db).await?;
             if op=="skill.attach"{
                 let private:Option<bool>=sqlx::query_scalar("SELECT private FROM skills WHERE id=$1 AND can_introduce($2,id)").bind(&sid).bind(&a.uid).fetch_optional(&app.db).await?;
                 if private.is_none(){bail!("Access denied");}
                 if private==Some(true) && d["confirm"]!=true {bail!("Confirm that everyone with access to the target can use this private skill and any secrets it has");}
             }
-            execute(&app.db,if op=="skill.attach"{"INSERT INTO attachments VALUES($1,$2) ON CONFLICT DO NOTHING"}else{"DELETE FROM attachments WHERE skill=$1 AND target=$2"},&[&sid,&target]).await?;
+            execute(&app.db,if op=="skill.attach"{"INSERT INTO attachments VALUES($1,$2) ON CONFLICT DO NOTHING"}else{"DELETE FROM attachments WHERE skill=$1 AND target=$2"},&[&sid,target]).await?;
             Ok(json!({"ok":true}))
         }
         _=>bail!("Unknown skill operation")

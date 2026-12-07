@@ -64,7 +64,10 @@ def secrets_and_access(s):
         denied=True,
     )
     s.req("skill.attach", {"target": private, "skill": skill}, denied=True)
-    s.req("skill.attach", {"target": private, "skill": skill, "confirm": True})
+    manage_agent = s.req("token.create", {
+        "name": "Manage scheduler attachments", "role": "mission-manager", "target": private,
+    })["token"]
+    s.req("skill.attach", {"target": "@scheduler", "skill": skill, "confirm": True}, manage_agent)
     s.req("resource.privacy", {"target": private, "private": False}, denied=True)
     s.req("resource.privacy", {"target": private, "private": False, "confirm": True})
     s.req("resource.privacy", {"target": private, "private": True})

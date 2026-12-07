@@ -193,10 +193,10 @@ async fn rpc(
     State(app): State<App>,
     Path(op): Path<String>,
     headers: HeaderMap,
-    Json(data): Json<Value>,
+    Json(mut data): Json<Value>,
 ) -> ApiResult {
     let a = auth::actor(&app, &headers).await?;
-    policy::authorize(&app, &a, &op, &data).await?;
+    policy::authorize(&app, &a, &op, &mut data).await?;
     let result = match op.as_str() {
         s if s.starts_with("access.") || s.starts_with("instructions.") => {
             policy::call(&app, &a, s, &data).await?

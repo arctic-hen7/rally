@@ -16,6 +16,7 @@ enum Target {
     Agent,
     OwnAgent,
     Skill,
+    SkillAttachment,
     Attachment,
     Search,
 }
@@ -35,7 +36,7 @@ const ROLES: &[Role] = &[
     role!("reader","Reader", Mission=>["mission.list","mission.show","thread.list","run.list"], Conversation=>["thread.show","read"], Run=>["run.show"], Search=>["search"]),
     role!("participant","Participant", Conversation=>["post","dispatch","thread.fork","thread.side"], Mission=>["thread.create"]),
     role!("coordinator","Coordinator", Run=>["run.steer","run.stop","run.answer"], Conversation=>["thread.model"]),
-    role!("mission-manager","Mission manager", Organisation=>["mission.create"], Mission=>["mission.update","mission.fork","member.list","member.add","member.remove","repo.add","repo.attach","repo.dismiss","repo.remove"], Conversation=>["thread.rename"],Attachment=>["skill.attach","skill.detach"]),
+    role!("mission-manager","Mission manager", Organisation=>["mission.create"], Mission=>["mission.update","mission.fork","member.list","member.add","member.remove","repo.add","repo.attach","repo.dismiss","repo.remove"], Conversation=>["thread.rename"],SkillAttachment=>["skill.attach","skill.detach"]),
     role!("repository-operator","Repository operator",Mission=>["repo.list","repo.requests","repo.sync","repo.wip","repo.push","repo.return","repo.takeover","repo.withdraw"],Organisation=>["routing.resolve"]),
     role!("editor","Agent and skill editor", Organisation=>["agent.list","agent.create","skill.list","skill.create","skill.import"], Agent=>["agent.show","agent.update"], OwnAgent=>["instructions.read","instructions.update"], Skill=>["skill.show","skill.edit","skill.reconnect"], Mission=>["skill.bundle"], Attachment=>["resource.privacy"]),
     role!("automation-manager","Automation manager", RoutineOrigin=>["routine.list","routine.preview"], RoutineDestination=>["routine.create"], Routine=>["routine.show","routine.update","routine.enable","routine.disable","routine.trigger","routine.transfer","routine.transfer-preview"], Organisation=>["hook.list","hook.show","hook.create","hook.token","hook.revoke","hook.remove"]),
@@ -300,7 +301,7 @@ pub async fn require(app: &App, a: &Actor, action: &str, target: &str) -> Result
         "Access denied: {action}. Request access with rally access request --permission {action} --target {key} --reason REASON"
     )
 }
-pub async fn authorize(app: &App, a: &Actor, op: &str, d: &Value) -> Result<()> {
+pub async fn authorize(app: &App, a: &Actor, op: &str, d: &mut Value) -> Result<()> {
     if matches!(op, "whoami" | "access.roles") {
         return Ok(());
     }
@@ -317,6 +318,10 @@ pub async fn authorize(app: &App, a: &Actor, op: &str, d: &Value) -> Result<()> 
         return Ok(());
     }
     let resource = rule(op).ok_or_else(|| anyhow::anyhow!("Unknown operation {op}"))?;
+    if matches!(resource, SkillAttachment) {
+        // Resolve aliases once so the grant and the attachment refer to the same resource
+        d["target"] = json!(skills::attachment_target(app, a, field(d, "target")?).await?);
+    }
     let Some(scope) = &a.scope else {
         return Ok(());
     };
@@ -366,7 +371,7 @@ pub async fn authorize(app: &App, a: &Actor, op: &str, d: &Value) -> Result<()> 
         OwnAgent if a.run.is_some() => scope.agent.clone(),
         OwnAgent => field(d, "agent")?.into(),
         Skill => field(d, "skill")?.into(),
-        Attachment => d["target"]
+        Attachment | SkillAttachment => d["target"]
             .as_str()
             .or(d["mission"].as_str())
             .context("Choose a target")?

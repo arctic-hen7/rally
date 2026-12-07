@@ -69,7 +69,30 @@ pub async fn privacy(app: &App, a: &Actor, d: &Value) -> Result<Value> {
     .bind(target)
     .fetch_all(&mut *tx)
     .await?;
-    let targets:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',target,'name',coalesce(m.title,a.name,target)) FROM (SELECT target FROM attachments WHERE skill=$1 UNION SELECT mission FROM members WHERE principal=$1) ids LEFT JOIN missions m ON m.id=target LEFT JOIN agents a ON a.id=target ORDER BY target").bind(target).fetch_all(&mut *tx).await?;
+    let targets = sqlx::query(
+        "SELECT id, title AS name, 'mission.show' AS permission FROM missions
+         WHERE (id IN (SELECT target FROM attachments WHERE skill=$1)
+                OR id IN (SELECT mission FROM members WHERE principal=$1))
+           AND can_read_context($2,$3,id)
+         UNION ALL
+         SELECT id, name, 'agent.show' FROM agents
+         WHERE id IN (SELECT target FROM attachments WHERE skill=$1) AND can_discover($2,id)
+         ORDER BY id",
+    )
+    .bind(target)
+    .bind(&a.uid)
+    .bind(&a.run)
+    .fetch_all(&mut *tx)
+    .await?
+    .into_iter()
+    .filter_map(|row| {
+        let id: &str = row.get("id");
+        a.scope
+            .as_ref()
+            .is_none_or(|scope| scope.allows(row.get("permission"), id, id))
+            .then(|| json!({"id":id,"name":row.get::<&str,_>("name")}))
+    })
+    .collect::<Vec<_>>();
     tx.commit().await?;
     Ok(json!({"private":d["private"].as_bool().unwrap_or(old),"invites":invites,"targets":targets}))
 }
