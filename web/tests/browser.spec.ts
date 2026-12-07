@@ -114,7 +114,7 @@ test('agent pane streams the run, accepts a queued answer and steers the same in
 }, info) => {
     test.skip(process.env.RALLY_TEST_HARNESS !== '1', 'Requires the deterministic hosted test adapter');
     await page.goto('/#mission/' + mission);
-    const message = page.getByRole('textbox', { name: 'Message', exact: true });
+    const message = page.locator('.conversation').getByRole('textbox', { name: 'Message', exact: true });
     await message.fill('@engineer HOLD QUESTION');
     await page.getByRole('button', { name: 'Approve', exact: true }).click();
     await page.getByRole('button', { name: 'Send message', exact: true }).click();
@@ -125,9 +125,12 @@ test('agent pane streams the run, accepts a queued answer and steers the same in
     await pane.getByRole('button', { name: 'Send answer', exact: true }).click();
     await expect(pane.getByText('Answered', { exact: true })).toBeVisible();
     await message.fill('An ordinary message in an active 1:1');
-    await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeDisabled();
-    await pane.getByPlaceholder('Steer @engineer…').fill('FINISH this task');
-    await pane.getByRole('button', { name: 'Steer', exact: true }).click();
+    await expect(
+        page.locator('.conversation').getByRole('button', { name: 'Send message', exact: true }),
+    ).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'Send options', exact: true })).toBeVisible();
+    await pane.getByRole('textbox', { name: 'Message' }).fill('FINISH this task');
+    await pane.getByRole('button', { name: 'Send message', exact: true }).click();
     await expect(
         page.locator('.timeline').getByText('Completed after steering.', { exact: true }),
     ).toBeVisible();
@@ -286,7 +289,8 @@ test('workspace settings save a status color and the new agent page supplies its
     await page.locator('button.profile').click();
     await page.getByRole('button', { name: 'New status' }).click();
     await page.getByLabel('Status name').fill('Ready to publish');
-    await page.getByRole('radio', { name: 'Rose' }).check();
+    await page.getByText('Rose', { exact: true }).click();
+    await expect(page.getByRole('radio', { name: 'Rose' })).toBeChecked();
     await page.getByRole('button', { name: 'Create status' }).click();
     await expect(
         page.locator('.setting-line').filter({ hasText: 'Ready to publish' }).locator('.status-dot.rose'),
@@ -359,8 +363,8 @@ test('private skills, credential overrides and organisation model settings', asy
         'Overrides design-library',
     );
     await page.locator('button.profile').click();
-    await page.getByLabel('WIP summary model').fill('test-summary');
-    await page.getByRole('button', { name: 'Save model' }).click();
+    await page.getByLabel('Small model').fill('test-summary');
+    await page.getByRole('button', { name: 'Save settings' }).click();
     await expect(page.getByRole('status')).toContainText('Saved');
 });
 
@@ -485,4 +489,107 @@ test('warns before saving an HTTP destination and selects credentials for its ho
     await page.getByLabel('Git connection').selectOption({ label: 'Internal HTTP · alice' });
     await expect(page.getByRole('alert')).toContainText(internal);
     await expect(page.getByRole('alert')).toContainText('credentials');
+});
+
+test.describe('Mobile workspace chat', () => {
+    test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+    test('shows inline work, the model picker and a reasoned access decision', async ({ page }) => {
+        test.skip(process.env.RALLY_TEST_HARNESS !== '1', 'Requires the hosted test adapter');
+        const agents = await (await page.request.post('/api/agent.list', { data: {} })).json();
+        const agent = agents.find((a: any) => a.name === 'engineer');
+        const result = await page.request.post('/api/mission.create', {
+            data: {
+                title: 'Personal planning',
+                topic: mission.split('-')[0],
+                kind: 'workspace',
+                agent: agent.id,
+            },
+        });
+        expect(result.ok()).toBeTruthy();
+        const workspace = await result.json();
+        await page.goto('/#mission/' + workspace.id);
+        await page.getByRole('button', { name: 'New chat', exact: true }).click();
+        const message = page.getByRole('textbox', { name: 'Message', exact: true });
+        const picker = page.getByRole('button', { name: 'Model picker' });
+        await expect(picker).toBeHidden();
+        await message.tap();
+        await picker.tap();
+        await page.getByRole('combobox', { name: 'Model', exact: true }).fill('chat-model');
+        await page.getByRole('button', { name: 'Reasoning effort' }).click();
+        await page.getByRole('button', { name: 'high', exact: true }).click();
+        await message.fill('ACCESS_FIXTURE ' + mission + ' HOLD');
+        await message.press('Enter');
+        await expect(page.getByRole('button', { name: 'Thinking', exact: true })).toBeVisible();
+        await page.getByRole('button', { name: 'Review request' }).click();
+        const modal = page.getByRole('dialog', { name: 'Agent access request' });
+        await expect(modal).toContainText('Read the release decision for this chat');
+        await modal.getByRole('button', { name: 'Allow this turn' }).click();
+        await expect(page.locator('.timeline')).toContainText('granted reader');
+        await message.fill('FINISH');
+        await expect(page.getByRole('button', { name: 'Send options' })).toBeVisible();
+        await message.press('Enter');
+        await expect(page.getByRole('button', { name: /Thought for/ })).toBeVisible();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    });
+});
+
+test('an addressed agent is preselected and mixed busy and idle agents can be queued together', async ({
+    page,
+}) => {
+    test.skip(process.env.RALLY_TEST_HARNESS !== '1', 'Requires the hosted test adapter');
+    async function call(op: string, data: object) {
+        const result = await page.request.post('/api/' + op, { data });
+        expect(result.ok()).toBe(true);
+        return result.json();
+    }
+    const agents = await call('agent.list', {});
+    const engineer = agents.find((a: any) => a.name === 'engineer');
+    const name = 'peer-' + Date.now();
+    const peer = await call('agent.create', { name, model: 'peer-model' });
+    const { thread } = await call('mission.create', {
+        topic: mission.split('-')[0],
+        title: 'Multiple agents',
+    });
+    const active = await call('post', { thread, body: 'HOLD', mentions: [engineer.id], confirm: true });
+    await call('post', { thread, body: 'Introduce peer', mentions: [peer.id], confirm: true });
+    await expect
+        .poll(async () => (await call('read', { thread })).runs.find((r: any) => r.agent === peer.id)?.status)
+        .toBe('done');
+    await page.goto('/#thread/' + thread);
+    const conversation = page.locator('.conversation');
+    const message = conversation.getByRole('textbox', { name: 'Message', exact: true });
+    const picker = conversation.getByRole('button', { name: 'Model picker' });
+    await message.fill('@' + name + ' check');
+    await picker.click();
+    await expect(conversation.getByRole('combobox', { name: 'Model', exact: true })).toHaveValue(
+        'peer-model',
+    );
+    await conversation.getByRole('button', { name: 'Close model picker' }).click();
+    await expect(conversation.getByRole('button', { name: 'Send options' })).toHaveCount(0);
+
+    await message.fill('@engineer @' + name + ' check');
+    await picker.click();
+    await conversation.getByRole('button', { name, exact: true }).click();
+    await conversation.getByRole('combobox', { name: 'Model', exact: true }).fill('peer-next');
+    await conversation.getByRole('button', { name: 'Reasoning effort' }).click();
+    await conversation.getByRole('button', { name: 'low', exact: true }).click();
+    await conversation.getByRole('button', { name: 'Send options' }).click();
+    await conversation.getByRole('button', { name: 'Queue for next turn' }).click();
+    async function runs() {
+        return (await call('read', { thread })).runs;
+    }
+    await expect
+        .poll(async () => (await runs()).some((r: any) => r.agent === engineer.id && r.status === 'waiting'))
+        .toBe(true);
+    await expect
+        .poll(
+            async () => (await runs()).filter((r: any) => r.agent === peer.id && r.status === 'done').length,
+        )
+        .toBe(2);
+    const latest = (await runs()).find((r: any) => r.agent === peer.id);
+    expect(await call('run.show', { run: latest.id })).toMatchObject({ model: 'peer-next', effort: 'low' });
+    await message.fill('@engineer FINISH');
+    await message.press('Enter');
+    await expect.poll(async () => (await call('run.show', { run: active.runs[0] })).status).toBe('done');
 });

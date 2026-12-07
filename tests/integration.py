@@ -9,6 +9,7 @@ import git_connections
 import git_routing
 import cli_headers
 import features
+import personal_chats
 import os
 import pathlib
 import secrets
@@ -398,7 +399,11 @@ class Suite:
         self.req("agent.update", {"agent": self.agent, "effort": " "}, denied=True)
         self.cli("agent", "update", "--agent", self.agent, "--effort", "ultra")
         assert get()["effort"] == "medium"
-        self.req("post", {"thread": self.mid, "body": "implicit steer"}, denied=True)
+        queued = self.req("post", {"thread": self.mid, "body": "Queue this until the active turn finishes"})["runs"][0]
+        assert queued != rid and self.req("run.show", {"run": queued})["status"] == "waiting"
+        self.req("run.steer", {"run": rid, "body": "PROBE default scope"})
+        wait(lambda: "Sources=;" in get()["partial"], "Mission scope included unrelated private context")
+        self.req("access.grant", {"origin": self.mid, "target": self.secret, "role": "reader"})
         self.req("run.steer", {"run": rid, "body": "PROBE alice"})
         wait(
             lambda: self.secret + ";" in get()["partial"],
@@ -414,7 +419,7 @@ class Suite:
         )
         self.req("run.steer", {"run": rid, "body": "PROBE bob"}, self.bob)
         wait(
-            lambda: "Sources=;" in get()["partial"],
+            lambda: get()["partial"].count("Sources=;") >= 2,
             "Bob steering did not narrow retrieval",
         )
         self.req(
@@ -428,6 +433,7 @@ class Suite:
             {
                 "thread": self.mid,
                 "body": "PROBE explicit source",
+                "steer": True,
                 "refs": [self.secret],
                 "mentions": [self.agent],
             },
@@ -456,6 +462,7 @@ class Suite:
         )
         self.req("run.steer", {"run": rid, "body": "FINISH"})
         wait(lambda: get()["status"] == "done", "Agent did not finish")
+        wait(lambda: self.req("run.show", {"run": queued})["status"] == "done", "Queued turn did not start")
         assert self.req("inbox.list")[0]["reason"] == "done"
         side = self.req("read", {"thread": get()["working_thread"]})
         assert any(m["body"] == "PROBE bob" for m in side["messages"])
@@ -469,6 +476,9 @@ class Suite:
             self.bob,
             denied=True,
         )
+        tid = self.req("thread.show", {"mission": self.mid})["thread"]["id"]
+        self.req("thread.model", {"thread": tid, "agent": self.agent, "model": get()["model"], "effort": "ultra"})
+        self.req("post", {"thread": tid, "body": "Another unaddressed observation"}, self.bob)
         rid2 = self.req(
             "post",
             {
@@ -482,10 +492,9 @@ class Suite:
         assert get()["session"] == get2()["session"]
         assert effort_file.read_text() == "ultra"
         self.req("agent.update", {"agent": self.agent, "effort": "max"})
-        prompt = (
-            self.root / "data/sessions" / get2()["session"] / "last-input.txt"
-        ).read_text()
-        assert "unaddressed observation" in prompt and "Use the revised role" in prompt
+        session_home = self.root / "data/sessions" / get2()["session"]
+        assert "unaddressed observation" in (session_home / "last-input.txt").read_text()
+        assert "Use the revised role" in (session_home / "developer-instructions.txt").read_text()
         self.stop()
         self.server()
         wait(lambda: get2()["status"] == "done", "Interrupted work did not resume")
@@ -817,6 +826,7 @@ def main():
                 suite.workspace_settings()
                 suite.oidc()
                 suite.conversations()
+                personal_chats.contract(suite, wait)
                 suite.git_and_skills()
                 suite.routines()
                 git_connections.contract(suite, wait)
