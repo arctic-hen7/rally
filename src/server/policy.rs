@@ -287,7 +287,8 @@ pub async fn canonical(app: &App, reference: &str) -> Result<(String, String)> {
     let key = reference.trim_start_matches('#');
     if key.starts_with("th_") || key.contains(':') {
         let (mid, title) = key.split_once(':').unwrap_or(("", ""));
-        return Ok(sqlx::query_as("SELECT id,mission FROM threads WHERE id=$1 OR (mission=$2 AND lower(title)=lower($3)) ORDER BY created LIMIT 1").bind(key).bind(mid).bind(title).fetch_optional(&app.db).await?.ok_or_else(||anyhow::anyhow!("Not found"))?);
+        return sqlx::query_as("SELECT id,mission FROM threads WHERE id=$1 OR (mission=$2 AND lower(title)=lower($3)) ORDER BY created LIMIT 1")
+            .bind(key).bind(mid).bind(title).fetch_optional(&app.db).await?.context("Not found");
     }
     Ok((key.into(), key.into()))
 }
@@ -565,11 +566,13 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
                 a,
                 &t,
                 &mut tx,
-                vec![agent.into()],
-                event,
-                std::slice::from_ref(&a.uid),
-                &json!({}),
-                false,
+                chat::Dispatch {
+                    agents: vec![agent.into()],
+                    message: event,
+                    readers: std::slice::from_ref(&a.uid),
+                    grants: &json!({}),
+                    steer: false,
+                },
             )
             .await?
             .into_iter()

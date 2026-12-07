@@ -126,6 +126,7 @@ export function Timeline({
         }
     }
     function work(run: Run) {
+        if (run.status === 'held') return null;
         if (inline) return <InlineWork key={run.id} run={run} writable={writable} />;
         return (
             <button

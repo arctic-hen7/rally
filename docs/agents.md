@@ -45,7 +45,9 @@ Mission threads start with mission recall, bot chats with their own transcript, 
 
 During a hosted turn an agent can run `rally access request --role reader --target dev-12 --reason "Find the release decision"`. For a single action use `--permission ACTION` instead. The command returns immediately. The dispatcher sees the reason and can deny, allow for the turn, or allow for the thread or chat. Approval steers an active turn or starts a follow-up if the turn ended. The transcript records the decision.
 
-A bot’s routine defaults to posting, addressing an agent and creating a side session at its destination. A custom routine policy is an array of grants with `target`, `actions` and optional `delegable` fields. A hosted creator can delegate only a subset of its delegable grants. Independent user-authored routines can supply a destination with `--thread`. The **Loop budget** in organisation settings limits automated dispatches from the same root message. If the held message is still the latest, a person can allow it through and start a fresh budget.
+A bot’s routine defaults to posting, addressing an agent and creating a side session at its destination. A custom routine policy is an array of grants with `target`, `actions` and optional `delegable` fields. A hosted creator can delegate only a subset of its delegable grants. Independent user-authored routines can supply a destination with `--thread`.
+
+The **Loop budget** in organisation settings limits automated dispatches from the same root message. If the held message is still the latest, a person can release it. That message starts a fresh budget. Its runs keep their original dispatcher and access grants.
 
 ## Share skills
 

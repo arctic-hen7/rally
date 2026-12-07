@@ -87,12 +87,11 @@ fn chat_root(c: &Client) -> PathBuf {
 
 pub fn sync(c: &Client, mid: &str, target: Option<&Path>) -> Result<Value> {
     let mid = mid.trim_start_matches('#');
-    if let Some(dir) = target {
-        if current(dir, &c.url)?.as_deref() != Some(mid)
-            || !dir.join(".rally/mission.json").is_file()
-        {
-            bail!("This path is not an open checkout of {mid}");
-        }
+    if let Some(dir) = target
+        && (current(dir, &c.url)?.as_deref() != Some(mid)
+            || !dir.join(".rally/mission.json").is_file())
+    {
+        bail!("This path is not an open checkout of {mid}");
     }
     let result = c.api("repo.sync", &json!({"mission":mid}))?;
     if target.is_some() || path(c, mid).is_ok() {

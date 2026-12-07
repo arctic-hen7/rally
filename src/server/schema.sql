@@ -270,7 +270,7 @@ ALTER TABLE agents ADD COLUMN IF NOT EXISTS revision integer NOT NULL DEFAULT 1;
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS root_event bigint REFERENCES messages, ADD COLUMN IF NOT EXISTS started timestamptz;
 ALTER TABLE model_settings ADD COLUMN IF NOT EXISTS loop_budget integer NOT NULL DEFAULT 12 CHECK(loop_budget>0);
 CREATE TABLE IF NOT EXISTS dispatch_roots (message bigint PRIMARY KEY REFERENCES messages, remaining integer NOT NULL);
-CREATE TABLE IF NOT EXISTS held_dispatches (message bigint REFERENCES messages, agent text REFERENCES agents, PRIMARY KEY(message,agent));
+CREATE INDEX IF NOT EXISTS held_runs ON runs(trigger) WHERE status='held';
 CREATE TABLE IF NOT EXISTS access_grants (
     id text PRIMARY KEY, origin text NOT NULL, target text NOT NULL, actions text[] NOT NULL,
     role text, issuer text NOT NULL REFERENCES people, delegable boolean NOT NULL DEFAULT false

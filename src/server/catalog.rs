@@ -262,7 +262,7 @@ async fn change_membership(app: &App, a: &Actor, op: &str, d: &Value) -> Result<
         .bind(&mid).bind(person).fetch_all(&mut *tx).await?;
     match op {
         "member.remove" => {
-            if sqlx::query_scalar::<_, bool>("SELECT coalesce(agent=$2,false) OR (private AND creator=$2) FROM missions WHERE id=$1").bind(&mid).bind(&person).fetch_one(&mut *tx).await? { bail!("This participant is fixed"); }
+            if sqlx::query_scalar::<_, bool>("SELECT coalesce(agent=$2,false) OR (private AND creator=$2) FROM missions WHERE id=$1").bind(&mid).bind(person).fetch_one(&mut *tx).await? { bail!("This participant is fixed"); }
             sqlx::query("DELETE FROM members WHERE mission=$1 AND principal=$2")
                 .bind(&mid)
                 .bind(person)

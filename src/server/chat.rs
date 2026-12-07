@@ -249,11 +249,13 @@ pub(super) async fn post_hosted(
         a,
         t,
         tx,
-        agents,
-        msg,
-        &readers,
-        &grants,
-        d["steer"] == true,
+        Dispatch {
+            agents,
+            message: msg,
+            readers: &readers,
+            grants: &grants,
+            steer: d["steer"] == true,
+        },
     )
     .await?;
     if !silent {
@@ -262,16 +264,26 @@ pub(super) async fn post_hosted(
     Ok(json!({"id":msg,"runs":runs}))
 }
 
+pub(super) struct Dispatch<'a> {
+    pub agents: Vec<String>,
+    pub message: i64,
+    pub readers: &'a [String],
+    pub grants: &'a Value,
+    pub steer: bool,
+}
+
 pub(super) async fn dispatch(
     app: &App,
     a: &Actor,
     t: &Value,
     tx: &mut Transaction<'_, Postgres>,
-    agents: Vec<String>,
-    msg: i64,
-    readers: &[String],
-    grants: &Value,
-    steer: bool,
+    Dispatch {
+        agents,
+        message: msg,
+        readers,
+        grants,
+        steer,
+    }: Dispatch<'_>,
 ) -> Result<Vec<String>> {
     let tid = field(t, "id")?;
     let mid = field(t, "mission")?;
@@ -281,7 +293,7 @@ pub(super) async fn dispatch(
         policy::require(app, a, "dispatch", tid).await?;
     }
     for aid in agents {
-        if a.run.is_some() || a.root_event.is_some() {
+        let held = if a.run.is_some() || a.root_event.is_some() {
             sqlx::query("INSERT INTO dispatch_roots SELECT $1,loop_budget FROM model_settings ON CONFLICT DO NOTHING").bind(root).execute(&mut **tx).await?;
             let consumed = sqlx::query(
                 "UPDATE dispatch_roots SET remaining=remaining-1 WHERE message=$1 AND remaining>0",
@@ -289,19 +301,15 @@ pub(super) async fn dispatch(
             .bind(root)
             .execute(&mut **tx)
             .await?;
-            if consumed.rows_affected() == 0 {
-                sqlx::query("INSERT INTO held_dispatches VALUES($1,$2) ON CONFLICT DO NOTHING")
-                    .bind(msg)
-                    .bind(&aid)
-                    .execute(&mut **tx)
-                    .await?;
-                continue;
-            }
-        }
+            consumed.rows_affected() == 0
+        } else {
+            false
+        };
         let session:String=sqlx::query_scalar("INSERT INTO sessions(id,thread,agent) VALUES($1,$2,$3) ON CONFLICT(thread,agent) DO UPDATE SET agent=excluded.agent RETURNING id").bind(id("ss")).bind(tid).bind(&aid).fetch_one(&mut **tx).await?;
         let active:Option<(String,String)>=sqlx::query_as("SELECT id,status FROM runs WHERE session=$1 AND status IN ('queued','working','interrupted','stopping','continuing','waiting') ORDER BY created,id LIMIT 1 FOR UPDATE")
             .bind(&session).fetch_optional(&mut **tx).await?;
         let rid = if steer
+            && !held
             && let Some((r, status)) = &active
             && status == "working"
         {
@@ -320,15 +328,24 @@ pub(super) async fn dispatch(
                 Some(scope) => Some(json!(scope.effective(app).await?)),
                 None => None,
             };
+            let status = if held {
+                "held"
+            } else if active.is_some() {
+                "waiting"
+            } else {
+                "queued"
+            };
             let inserted = sqlx::query("INSERT INTO runs(id,session,dispatcher,trigger,status,readers,grants,model,effort,instructions,working_thread,root_event,ceiling,routine_dispatch)
                 SELECT $1,$2,$3,$4,$9,$7::text[],$5,coalesce(s.model,b.model),coalesce(s.effort,b.effort),a.instructions,$8,$10,$11,$13 FROM agents a JOIN agent_bindings b ON b.agent=a.id JOIN sessions s ON s.id=$2 WHERE a.id=$6 AND b.mission=$12 AND EXISTS(SELECT 1 FROM members WHERE mission=$12 AND principal=$6)")
-                .bind(&r).bind(&session).bind(&a.uid).bind(msg).bind(grants).bind(&aid).bind(readers).bind(&work).bind(if active.is_some(){"waiting"}else{"queued"}).bind(root).bind(ceiling).bind(mid).bind(a.job.is_some()).execute(&mut **tx).await?;
+                .bind(&r).bind(&session).bind(&a.uid).bind(msg).bind(grants).bind(&aid).bind(readers).bind(&work).bind(status).bind(root).bind(ceiling).bind(mid).bind(a.job.is_some()).execute(&mut **tx).await?;
             if inserted.rows_affected() != 1 {
                 bail!("Agent is no longer in this mission");
             }
             r
         };
-        runs.push(rid);
+        if !held {
+            runs.push(rid);
+        }
     }
     Ok(runs)
 }
@@ -711,7 +728,7 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
             let people=rows(db,"SELECT jsonb_build_object('id',p.principal,'name',coalesce(u.name,a.name,r.name),'model',coalesce(s.model,b.model),'effort',coalesce(s.effort,b.effort)) FROM participants p JOIN threads t ON t.id=p.thread LEFT JOIN people u ON u.id=principal LEFT JOIN agents a ON a.id=principal LEFT JOIN routines r ON r.id=principal LEFT JOIN agent_bindings b ON b.agent=p.principal AND b.mission=t.mission LEFT JOIN sessions s ON s.thread=p.thread AND s.agent=p.principal WHERE p.thread=$1",&[tid]).await?;
             let runs:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',r.id,'trigger',r.trigger,'status',r.status,'updated',r.updated,'started',r.started,'agent',s.agent,'name',a.name,'error',r.error,'has_questions',EXISTS(SELECT 1 FROM questions q WHERE q.run=r.id AND q.answer IS NULL)) FROM runs r JOIN sessions s ON s.id=r.session JOIN agents a ON a.id=s.agent WHERE s.thread=$1 AND (r.trigger=ANY($2) OR r.status IN ('queued','working','waiting','continuing','interrupted','stopping') OR r.id IN (SELECT origin_key FROM messages WHERE thread=$1 AND id=ANY($2)) OR ($3::boolean AND r.trigger IN (SELECT id FROM messages WHERE thread=$1 AND silent))) ORDER BY r.created DESC").bind(tid).bind(&ids).bind(limit.is_none()).fetch_all(db).await?;
             let requests=rows(db,"SELECT to_jsonb(q)||jsonb_build_object('agent',a.name,'dispatcher',r.dispatcher) FROM access_requests q JOIN runs r ON r.id=q.run JOIN sessions s ON s.id=r.session JOIN agents a ON a.id=s.agent WHERE s.thread=$1 AND q.decision IS NULL ORDER BY q.created",&[tid]).await?;
-            let held:Option<i64>=sqlx::query_scalar("SELECT message FROM held_dispatches WHERE message=(SELECT max(id) FROM messages WHERE thread=$1) LIMIT 1").bind(tid).fetch_optional(db).await?;
+            let held:Option<i64>=sqlx::query_scalar("SELECT trigger FROM runs WHERE status='held' AND trigger=(SELECT max(id) FROM messages WHERE thread=$1) LIMIT 1").bind(tid).fetch_optional(db).await?;
             let mode: Option<String> =
                 sqlx::query_scalar("SELECT mode FROM subscriptions WHERE thread=$1 AND person=$2")
                     .bind(tid)

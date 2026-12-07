@@ -246,26 +246,19 @@ pub async fn release(app: &App, a: &Actor, d: &Value) -> Result<Value> {
     if latest != Some(msg) {
         bail!("A newer message has arrived")
     }
-    let targets: Vec<String> =
-        sqlx::query_scalar("DELETE FROM held_dispatches WHERE message=$1 RETURNING agent")
+    // Releasing a run resets its budget and preserves its original authority
+    let runs: Vec<String> =
+        sqlx::query_scalar("UPDATE runs SET status='waiting',root_event=trigger WHERE trigger=$1 AND status='held' RETURNING id")
             .bind(msg)
             .fetch_all(&mut *tx)
             .await?;
-    if targets.is_empty() {
+    if runs.is_empty() {
         bail!("No held dispatch")
     }
-    let runs = chat::dispatch(
-        app,
-        a,
-        &t,
-        &mut tx,
-        targets,
-        msg,
-        std::slice::from_ref(&a.uid),
-        &json!({}),
-        false,
-    )
-    .await?;
+    sqlx::query("UPDATE threads SET archived=false WHERE id=$1 AND archived AND ephemeral")
+        .bind(tid)
+        .execute(&mut *tx)
+        .await?;
     let result = json!({"id":msg,"runs":runs});
     tx.commit().await?;
     let _ = app.events.send(field(&t, "mission")?.into());
