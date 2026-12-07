@@ -119,6 +119,7 @@ for message in [
                     "verified-second" if session else "verified-first"
                 )
             if session is None:
+                api("/api/agent.update", {"agent": agent, "instructions": "RALLY_REVISED_PREFERENCE"})
                 set_secret(mission, "MISSION_SMOKE_TOKEN", "second", mission_secret)
             session = run["session"]
             break
@@ -129,6 +130,16 @@ assert all(
     "RALLY_WORKSPACE_PROBE" not in m["body"]
     for m in api("/api/read", {"thread": mission})["messages"]
 )
-print(
-    "Passed: real container harness performs two turns through the offline provider in one session"
-)
+side = api("/api/thread.side", {"thread": mission})["id"]
+rid = api("/api/post", {"thread": side, "body": "RALLY_NATIVE_FORK_PROBE", "mentions": [agent]})["runs"][0]
+for _ in range(100):
+    result = api("/api/run.show", {"run": rid})
+    if result["status"] in {"done", "failed", "stopped"}:
+        assert result["status"] == "done", result["error"]
+        assert result["final"] == "Native fork verified.", result["final"]
+        assert api("/api/thread.show", {"thread": side})["thread"]["archived"]
+        break
+    time.sleep(0.7)
+else:
+    raise AssertionError("Native fork timed out")
+print("Passed: real Codex turns, revised instructions and a native side conversation with the offline provider")

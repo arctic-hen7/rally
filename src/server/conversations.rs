@@ -152,9 +152,12 @@ pub async fn create(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> 
             }
             let session = id("ss");
             let dest = app.root.join("sessions").join(&session);
-            tokio::fs::create_dir_all(&dest).await?;
-            tokio::fs::copy(path, dest.join("fork.jsonl")).await?;
-            sqlx::query("INSERT INTO sessions(id,thread,agent,model,effort,fork_path,fork_through) VALUES($1,$2,$3,$4,$5,'fork.jsonl',(SELECT coalesce(max(id),0) FROM messages WHERE thread=$2))").bind(&session).bind(&tid).bind(snapshot.get::<&str,_>("agent")).bind(snapshot.get::<Option<&str>,_>("model")).bind(snapshot.get::<Option<&str>,_>("effort")).execute(&mut *tx).await?;
+            // Codex resolves the source ID in its native sessions tree even when forking by path
+            let relative = path.strip_prefix(&home)?;
+            let copy = dest.join(relative);
+            tokio::fs::create_dir_all(copy.parent().context("Missing rollout directory")?).await?;
+            tokio::fs::copy(&path, &copy).await?;
+            sqlx::query("INSERT INTO sessions(id,thread,agent,model,effort,fork_path,fork_through) VALUES($1,$2,$3,$4,$5,$6,(SELECT coalesce(max(id),0) FROM messages WHERE thread=$2))").bind(&session).bind(&tid).bind(snapshot.get::<&str,_>("agent")).bind(snapshot.get::<Option<&str>,_>("model")).bind(snapshot.get::<Option<&str>,_>("effort")).bind(relative.to_string_lossy().as_ref()).execute(&mut *tx).await?;
         }
     }
     if side && let Some(issuer) = a.run.as_ref().or(a.job.as_ref()) {

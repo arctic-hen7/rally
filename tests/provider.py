@@ -39,7 +39,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             "phase": "final_answer",
             "content": [{"type": "output_text", "text": reply, "annotations": []}],
         }
-        if probe and not outputs:
+        users = [entry for entry in inputs if entry.get("role") == "user"]
+        developer = [entry for entry in inputs if entry.get("role") in ("system", "developer")]
+        revised = "RALLY_REVISED_PREFERENCE" in json.dumps([body.get("instructions"), developer])
+        if users and "RALLY_NATIVE_FORK_PROBE" in json.dumps(users[-1]):
+            native_history = "RALLY_WORKSPACE_PROBE" in json.dumps(users[:-1])
+            reply = "Native fork verified." if native_history and revised else "Missing fork history or developer instructions."
+            item["content"][0]["text"] = reply
+        elif probe and not outputs:
             args = {
                 "cmd": (
                     'test "$MISSION_SMOKE_TOKEN" = '
@@ -62,9 +69,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 "status": "completed",
             }
         elif outputs:
-            ok = "verified" in str(outputs[-1].get("output", "")) and "code 0" in str(
-                outputs[-1].get("output", "")
-            )
+            output = str(outputs[-1].get("output", ""))
+            ok = "verified" in output and "code 0" in output and (not followup or revised)
             reply = (
                 "Rally container runtime verified."
                 if ok

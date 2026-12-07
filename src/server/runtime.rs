@@ -376,7 +376,7 @@ async fn conversation(
         "/rally/context".into()
     };
     let instructions = format!(
-        "{}\nYou are working in Rally mission #{mid}. Workspace skills, including the Rally CLI guide, are in {files}/skills. Read the relevant SKILL.md. Use the Rally skill for your available context and access requests. Return your final answer to the parent conversation.",
+        "{}\nYou are working in Rally mission #{mid}. Workspace skills, including the Rally CLI guide, are in {files}/skills. Read the relevant SKILL.md. Use the Rally skill for your available context and access requests. Return your final answer to this conversation.",
         opt(r, "instructions")
     );
     let native = r["native"].as_str();
@@ -422,7 +422,8 @@ async fn conversation(
         } else {
             "danger-full-access"
         };
-        let mut params = json!({"cwd":cwd,"model":model,"developerInstructions":instructions,"approvalPolicy":"never","sandbox":sandbox});
+        let mut params =
+            json!({"cwd":cwd,"model":model,"approvalPolicy":"never","sandbox":sandbox});
         let method = if let Some(native) = native {
             params["threadId"] = json!(native);
             params["excludeTurns"] = json!(!resuming);
@@ -520,8 +521,10 @@ async fn conversation(
     let prompt = if resuming && was_delivered {
         "We got interrupted, continue".to_string()
     } else {
+        // ACP adapters may only accept instructions as part of the session prompt
+        let prefix = if acp { instructions.as_str() } else { "" };
         format!(
-            "{instructions}\n\n{history}\n\n### Addressed by {}\n{}\nReferences: {}",
+            "{prefix}{history}\n\n### Addressed by {}\n{}\nReferences: {}",
             addressed.get::<String, _>("author"),
             input_text(&addressed),
             addressed.get::<Value, _>("links")
@@ -541,7 +544,12 @@ async fn conversation(
         let result = w
             .call(
                 "turn/start",
-                json!({"threadId":native_id,"effort":effort,"input":[{"type":"text","text":prompt}]}),
+                json!({
+                    "threadId":native_id,
+                    "effort":effort,
+                    "additionalContext":{"rally_instructions":{"kind":"application","value":instructions}},
+                    "input":[{"type":"text","text":prompt}]
+                }),
             )
             .await?;
         turn = field(&result["turn"], "id")?.to_string();
