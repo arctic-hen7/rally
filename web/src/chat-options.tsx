@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { ArrowLeft, ChevronRight, SlidersHorizontal, X } from 'lucide-react';
+import { Modal } from './components/dialog';
 import { api } from './api';
 import {
     Actions,
@@ -14,23 +15,26 @@ import {
 import { FieldError, Notice, Section } from './components/layout';
 
 type Agent = { id: string; name: string; model: string; effort: string };
-type Resource = { id: string; title: string };
+type Resource = { id: string; title: string; kind?: string };
 
 export function ModelPicker({
     thread,
     agents,
     mentioned,
+    available,
     changed,
 }: {
     thread: string;
     agents: Agent[];
     mentioned: string[];
+    available: string[];
     changed: () => void;
 }) {
     const [step, setStep] = useState(''),
         [agent, setAgent] = useState<Agent>(),
         [model, setModel] = useState(''),
         [error, setError] = useState('');
+    const choices = useId();
     const matched = agents.filter((a) => mentioned.includes(a.id));
     const initial = matched.length === 1 ? matched[0] : agents.length === 1 ? agents[0] : undefined;
     function choose(a: Agent) {
@@ -49,10 +53,11 @@ export function ModelPicker({
     }
     if (!agents.length) return null;
     return (
-        <div className="relative min-w-0">
+        <div className="min-w-0 @min-[600px]/chat:relative">
             <Button
                 tone="quiet"
                 title="Model picker"
+                aria-label="Model picker"
                 aria-expanded={!!step}
                 onClick={() => {
                     setError('');
@@ -105,11 +110,19 @@ export function ModelPicker({
                         >
                             <Input
                                 aria-label="Model"
+                                list={choices}
                                 required
                                 autoFocus
                                 value={model}
                                 onChange={(e) => setModel(e.target.value)}
                             />
+                            <datalist id={choices}>
+                                {Array.from(new Set([...available, ...agents.map((a) => a.model)])).map(
+                                    (name) => (
+                                        <option value={name} key={name} />
+                                    ),
+                                )}
+                            </datalist>
                             <Button type="submit" disabled={!model.trim()}>
                                 Reasoning effort <ChevronRight />
                             </Button>
@@ -153,19 +166,33 @@ export function AccessRequest({
     label: string;
     decide: (decision: string) => void;
 }) {
+    const [open, setOpen] = useState(false);
+    const role = request.role || request.actions.join(', ');
     return (
-        <Notice>
-            <div className="basis-full">
+        <>
+            <Notice>
                 <strong>
-                    {request.agent} requests {request.role || request.actions.join(', ')} access
+                    {request.agent} requests {role} access
                 </strong>
-                <div>{request.target === '*' ? 'All resources you can access' : request.target}</div>
-                <p className="mt-1 whitespace-pre-wrap text-ink">{request.reason}</p>
-            </div>
-            <Button onClick={() => decide('turn')}>Allow this turn</Button>
-            <Button onClick={() => decide('thread')}>Allow this {label}</Button>
-            <Button onClick={() => decide('deny')}>Deny</Button>
-        </Notice>
+                <Button onClick={() => setOpen(true)}>Review request</Button>
+            </Notice>
+            {open && (
+                <Modal title="Agent access request" onClose={() => setOpen(false)}>
+                    <div className="space-y-3 p-4">
+                        <p>
+                            <strong>{request.agent}</strong> requests {role} access to{' '}
+                            {request.target === '*' ? 'all resources you can access' : request.target}.
+                        </p>
+                        <p className="whitespace-pre-wrap border-s-2 border-control ps-3">{request.reason}</p>
+                        <Actions>
+                            <Button onClick={() => decide('turn')}>Allow this turn</Button>
+                            <Button onClick={() => decide('thread')}>Allow this {label}</Button>
+                            <Button onClick={() => decide('deny')}>Deny</Button>
+                        </Actions>
+                    </div>
+                </Modal>
+            )}
+        </>
     );
 }
 
@@ -174,18 +201,24 @@ export function AgentAccess({
     mission,
     threads,
     missions,
+    agents,
+    skills,
     label,
 }: {
     origin: string;
     mission: string;
     threads: Resource[];
     missions: Resource[];
+    agents: { id: string; name: string }[];
+    skills: { id: string; name: string }[];
     label: string;
 }) {
     const [roles, setRoles] = useState<any[]>([]),
         [grants, setGrants] = useState<any[]>([]);
     const [role, setRole] = useState('reader'),
         [target, setTarget] = useState(origin),
+        [conversation, setConversation] = useState(''),
+        [otherThreads, setOtherThreads] = useState<Resource[]>([]),
         [delegable, setDelegable] = useState(false);
     const [error, setError] = useState(''),
         [revision, setRevision] = useState(0);
@@ -205,6 +238,23 @@ export function AgentAccess({
             live = false;
         };
     }, [origin, revision]);
+    const selectedMission = missions.find((m) => m.id === target);
+    const conversations = target === mission ? threads : otherThreads;
+    const noun = selectedMission?.kind === 'mission' ? 'thread' : 'chat';
+    useEffect(() => {
+        if (!selectedMission || target === mission) return;
+        let current = true;
+        api('thread.list', { mission: target })
+            .then((rows) => {
+                if (current) setOtherThreads(rows.filter((t: Resource) => t.kind !== 'working'));
+            })
+            .catch((e) => {
+                if (current) setError(e.message);
+            });
+        return () => {
+            current = false;
+        };
+    }, [target, mission, selectedMission?.id]);
     async function update(op: string, data: object) {
         try {
             await api('access.' + op, { origin, ...data });
@@ -219,7 +269,8 @@ export function AgentAccess({
             {grants.map((g) => (
                 <div className="flex flex-wrap items-center justify-between gap-2" key={g.id}>
                     <span>
-                        {g.role || g.actions.join(', ')} · {g.target}
+                        {roles.find((r) => r.id === g.role)?.name || g.actions.join(', ')} ·{' '}
+                        {g.target === '*' ? 'All resources I can access' : g.target}
                     </span>
                     <Button onClick={() => update('revoke', { grant: g.id })}>Remove</Button>
                 </div>
@@ -236,36 +287,60 @@ export function AgentAccess({
             </FieldLabel>
             <FieldLabel>
                 Access to
-                <Select value={target} onChange={(e) => setTarget(e.target.value)}>
+                <Select
+                    value={target}
+                    onChange={(e) => {
+                        setTarget(e.target.value);
+                        setConversation('');
+                        setOtherThreads([]);
+                    }}
+                >
                     <option value={origin}>This {label}</option>
-                    {origin !== mission && (
-                        <option value={mission}>
-                            Entire {missions.find((m) => m.id === mission)?.title}
-                        </option>
-                    )}
                     <option value="*">All resources I can access</option>
-                    {missions
-                        .filter((r) => r.id !== mission)
-                        .map((r) => (
-                            <option key={r.id} value={r.id}>
-                                {r.title}
-                            </option>
-                        ))}
-                    {threads
-                        .filter((r) => r.id !== origin)
-                        .map((r) => (
-                            <option key={r.id} value={r.id}>
-                                {r.title}
-                            </option>
-                        ))}
+                    <optgroup label="Missions, workspaces and bots">
+                        {missions
+                            .filter((r) => r.id !== origin)
+                            .map((r) => (
+                                <option key={r.id} value={r.id}>
+                                    {r.title} · {r.id}
+                                </option>
+                            ))}
+                    </optgroup>
+                    {[
+                        { label: 'Agents', items: agents },
+                        { label: 'Skills', items: skills },
+                    ].map(({ label, items }) => (
+                        <optgroup key={label} label={label}>
+                            {items.map((r) => (
+                                <option key={r.id} value={r.id}>
+                                    {r.name}
+                                </option>
+                            ))}
+                        </optgroup>
+                    ))}
                 </Select>
             </FieldLabel>
+            {selectedMission && (
+                <FieldLabel>
+                    {noun === 'thread' ? 'Thread' : 'Chat'}
+                    <Select value={conversation} onChange={(e) => setConversation(e.target.value)}>
+                        <option value="">All {noun}s</option>
+                        {conversations.map((t) => (
+                            <option key={t.id} value={t.id}>
+                                {t.title}
+                            </option>
+                        ))}
+                    </Select>
+                </FieldLabel>
+            )}
             <CheckLabel>
                 <input type="checkbox" checked={delegable} onChange={(e) => setDelegable(e.target.checked)} />
                 Allow routines to use this access
             </CheckLabel>
             <Actions>
-                <Button onClick={() => update('grant', { target, role, delegable })}>Add access</Button>
+                <Button onClick={() => update('grant', { target: conversation || target, role, delegable })}>
+                    Add access
+                </Button>
             </Actions>
             {error && <FieldError>{error}</FieldError>}
         </Section>

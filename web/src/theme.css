@@ -93,11 +93,11 @@
 }
 
 @media (pointer: coarse) and (max-width: 760px) {
-    .composer-box:not(:focus-within):has(textarea:placeholder-shown) {
+    [data-composer]:not(:focus-within):not(:has([aria-expanded="true"])) .composer-box {
         display: flex;
         align-items: center;
     }
-    .composer-box:not(:focus-within):has(textarea:placeholder-shown) .composer-options {
+    [data-composer]:not(:focus-within):not(:has([aria-expanded="true"])) .composer-box .composer-options {
         display: none;
     }
 }

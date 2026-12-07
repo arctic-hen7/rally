@@ -1,11 +1,10 @@
-import { Fragment, useLayoutEffect, useState, useRef, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useState, useRef, type ReactNode } from 'react';
 import { Activity, ArrowUp, AtSign, ChevronDown, ChevronRight, Hash, MessageSquare } from 'lucide-react';
 import { Button, IconButton, RowButton } from './components/controls';
 import { Avatar } from './components/identity';
-import { EmptyState } from './components/layout';
+import { EmptyState, FieldError } from './components/layout';
 import { api } from './api';
 import { InlineWork } from './work';
-import { FieldError } from './components/layout';
 import { Body } from './components/markdown';
 
 type Message = {
@@ -23,16 +22,17 @@ type Run = { id: string; name: string; trigger: number; status: string };
 export function Timeline({
     thread,
     messages: latest,
+    focusMessage,
     runs: recentRuns,
     more,
     inline,
     writable,
-
     active,
     user,
     openRun,
 }: {
     thread: string;
+    focusMessage?: number;
     messages: Message[];
     runs: Run[];
     more: boolean;
@@ -51,9 +51,12 @@ export function Timeline({
     const anchor = useRef<{ id: number; y: number } | null>(null),
         follow = useRef(true);
     const seen = useRef<Message[]>([]);
+    const [forward, setForward] = useState<number | null>(null);
     // Keep rows displaced by live updates while the reader is on this thread
     const messages = Array.from(
-        new Map([...older, ...seen.current, ...latest].map((m) => [m.id, m])).values(),
+        new Map(
+            (forward === null ? [...older, ...seen.current, ...latest] : older).map((m) => [m.id, m]),
+        ).values(),
     ).sort((a, b) => a.id - b.id);
     const runs = Array.from(new Map([...pastRuns, ...recentRuns].map((r) => [r.id, r])).values());
     useLayoutEffect(() => {
@@ -65,6 +68,46 @@ export function Timeline({
             anchor.current = null;
         } else if (follow.current) scroll.current.scrollTop = scroll.current.scrollHeight;
     }, [messages[0]?.id, messages.at(-1)?.id]);
+    const [located, setLocated] = useState(0);
+    useEffect(() => {
+        if (!focusMessage) return;
+        let live = true;
+        if (document.getElementById('msg-' + focusMessage)) setLocated(focusMessage);
+        else
+            api('thread.show', { thread, before: focusMessage + 1 })
+                .then((page) => {
+                    if (live) {
+                        setOlder(page.messages);
+                        setPastRuns(page.runs);
+                        setForward(page.messages.at(-1)?.id ?? null);
+                        setEnd(!page.more);
+                        setLocated(focusMessage);
+                    }
+                })
+                .catch((e) => {
+                    if (live) setError(e.message);
+                });
+        return () => {
+            live = false;
+        };
+    }, [thread, focusMessage]);
+    useLayoutEffect(() => {
+        if (located) document.getElementById('msg-' + located)?.scrollIntoView({ block: 'center' });
+    }, [located]);
+    async function subsequent() {
+        setLoading(true);
+        try {
+            const page = await api('thread.show', { thread, after: forward });
+            setOlder((rows) => [...rows, ...page.messages]);
+            setPastRuns((rows) => [...rows, ...page.runs]);
+            const through = page.messages.at(-1)?.id;
+            setForward(page.more && through < latest[0]?.id ? through : null);
+        } catch (e: any) {
+            setError(e.message);
+        } finally {
+            setLoading(false);
+        }
+    }
     async function previous() {
         setLoading(true);
         try {
@@ -82,6 +125,26 @@ export function Timeline({
             setLoading(false);
         }
     }
+    function work(run: Run) {
+        if (inline) return <InlineWork key={run.id} run={run} writable={writable} />;
+        return (
+            <button
+                key={run.id}
+                onClick={() => openRun(run.id)}
+                className="mt-2 inline-flex min-h-7 items-center gap-1.5 rounded-full border border-accent/20 bg-accent/8 px-2.5 text-xs text-accent hover:bg-accent/15 pointer-coarse:min-h-11 [&>svg]:size-3"
+            >
+                <Activity />
+                {run.name}{' '}
+                {active.some((r) => r.id === run.id)
+                    ? 'is working'
+                    : run.status === 'done'
+                      ? 'finished'
+                      : run.status}
+                <ChevronRight />
+            </button>
+        );
+    }
+    const unplaced = active.filter((run) => !messages.some((m) => m.id === run.trigger));
     return (
         <div
             ref={scroll}
@@ -91,10 +154,14 @@ export function Timeline({
             }}
             className="timeline safe-x min-h-[min(4rem,12dvh)] flex-1 overflow-y-auto overscroll-contain"
         >
-            {messages.length === 0 ? (
+            {messages.length === 0 && !(inline && unplaced.length) ? (
                 <div className="grid min-h-full place-items-center">
                     <EmptyState icon={<MessageSquare />} title="Start the conversation">
-                        <p>Send a message or mention an agent in this mission.</p>
+                        <p>
+                            {inline
+                                ? 'Send a message to start this chat.'
+                                : 'Send a message or mention an agent in this mission.'}
+                        </p>
                     </EmptyState>
                 </div>
             ) : (
@@ -119,6 +186,7 @@ export function Timeline({
                                     ) : (
                                         message.body
                                     )}
+                                    {runs.filter((run) => run.trigger === message.id).map(work)}
                                 </div>
                             );
                         return (
@@ -166,33 +234,18 @@ export function Timeline({
                                         >
                                             <Body text={message.body} links={message.links} />
                                         </div>
-                                        {runs
-                                            .filter((run) => run.trigger === message.id)
-                                            .map((run) =>
-                                                inline ? (
-                                                    <InlineWork key={run.id} run={run} writable={writable} />
-                                                ) : (
-                                                    <button
-                                                        key={run.id}
-                                                        onClick={() => openRun(run.id)}
-                                                        className="mt-2 inline-flex min-h-7 items-center gap-1.5 rounded-full border border-accent/20 bg-accent/8 px-2.5 text-xs text-accent hover:bg-accent/15 pointer-coarse:min-h-11 [&>svg]:size-3"
-                                                    >
-                                                        <Activity />
-                                                        {run.name}{' '}
-                                                        {active.includes(run)
-                                                            ? 'is working'
-                                                            : run.status === 'done'
-                                                              ? 'finished'
-                                                              : run.status}
-                                                        <ChevronRight />
-                                                    </button>
-                                                ),
-                                            )}
+                                        {runs.filter((run) => run.trigger === message.id).map(work)}
                                     </div>
                                 </article>
                             </Fragment>
                         );
                     })}
+                    {inline && forward === null && unplaced.map(work)}
+                    {forward !== null && (
+                        <Button disabled={loading} onClick={subsequent}>
+                            Later messages
+                        </Button>
+                    )}
                 </div>
             )}
         </div>
@@ -227,7 +280,8 @@ export function ChatComposer({
     children?: ReactNode;
 }) {
     const input = useRef<HTMLTextAreaElement>(null);
-    const [menu, setMenu] = useState(false);
+    const [menu, setMenu] = useState(false),
+        [above, setAbove] = useState(false);
     function insert(prefix: string) {
         insertPrefix?.(prefix);
         input.current?.focus();
@@ -276,7 +330,7 @@ export function ChatComposer({
                         }}
                     />
                     <div className="flex items-center gap-1 px-1">
-                        <div className="composer-options flex min-w-0 items-center">
+                        <div className="composer-options flex min-w-0 flex-wrap items-center">
                             {insertPrefix && (
                                 <>
                                     <IconButton
@@ -315,13 +369,19 @@ export function ChatComposer({
                                     className="send-options"
                                     title="Send options"
                                     aria-expanded={menu}
-                                    onClick={() => setMenu(!menu)}
+                                    onClick={(e) => {
+                                        setAbove(
+                                            e.currentTarget.getBoundingClientRect().bottom + 108 >
+                                                window.innerHeight,
+                                        );
+                                        setMenu(!menu);
+                                    }}
                                 >
                                     <ChevronDown />
                                 </IconButton>
                                 {menu && (
                                     <div
-                                        className="absolute bottom-full end-0 z-20 mb-1 w-max rounded-control border border-control bg-elevated p-1 shadow-panel"
+                                        className={`absolute end-0 z-20 w-max rounded-control border border-control bg-elevated p-1 shadow-panel ${above ? 'bottom-full mb-1' : 'top-full mt-1'}`}
                                         onKeyDown={(e) => {
                                             if (e.key === 'Escape') setMenu(false);
                                         }}

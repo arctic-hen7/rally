@@ -203,12 +203,12 @@ export function Working({ id, close, tick, refresh }: any) {
 }
 
 export function InlineWork({ run, writable }: any) {
-    const active = ['working', 'queued', 'waiting', 'interrupted', 'continuing', 'stopping'].includes(
-        run.status,
-    );
     const [expanded, setExpanded] = useState(false),
         [detail, setDetail] = useState<any>(),
         [error, setError] = useState('');
+    const active = ['working', 'queued', 'waiting', 'interrupted', 'continuing', 'stopping'].includes(
+        run.status,
+    );
     useEffect(() => {
         if (!active && !expanded && !run.has_questions) return;
         let live = true;
@@ -236,7 +236,7 @@ export function InlineWork({ run, writable }: any) {
             {(active || expanded) && (
                 <>
                     {detail?.activity
-                        ?.filter((m: any) => m.body !== detail?.partial?.trim())
+                        ?.filter((m: any) => (active ? m.source !== 'agent' : m.body !== detail?.final))
                         .map((m: any) => (
                             <Body key={m.id} text={m.body} />
                         ))}

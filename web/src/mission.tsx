@@ -53,6 +53,7 @@ export function Mission({
     setRun,
     details,
     setDetails,
+    focusMessage,
     overview = false,
     sidePane = false,
 }: any) {
@@ -109,9 +110,17 @@ export function Mission({
             keep = false;
         };
     }, [m.id, t.messages.length, all]);
-    const agents = all.agents.filter((a: any) =>
-        chat ? a.id === m.agent : a.introduce || members.some((m) => m.id === a.id),
-    );
+    const sessionAgents = t.participants.filter((p: any) => p.id.startsWith('a_'));
+    const agents = chat
+        ? sessionAgents
+        : [
+              ...sessionAgents,
+              ...all.agents.filter(
+                  (a: any) =>
+                      !sessionAgents.some((p: any) => p.id === a.id) &&
+                      (a.introduce || members.some((m) => m.id === a.id)),
+              ),
+          ];
     const mentionable = [
         ...agents.map((x: any) => ({ ...x, kind: 'agent' })),
         ...(m.kind === 'bot' ? [] : all.people),
@@ -153,7 +162,6 @@ export function Mission({
         t.participants.length === 2 &&
         t.participants.some((p: any) => p.id === me.id) &&
         t.participants.some((p: any) => p.id.startsWith('a_'));
-    const sessionAgents = t.participants.filter((p: any) => p.id.startsWith('a_'));
     const targets = addressed.length ? addressed : single ? sessionAgents : [];
     const steer = targets.some((p: any) =>
         active.some((r: any) => r.agent === p.id && r.status === 'working'),
@@ -242,6 +250,13 @@ export function Mission({
         selectThread(id);
     };
     const ext = m.threads.filter((x: any) => x.kind === 'external');
+    const resources = {
+        mission: m.id,
+        missions: all.missions,
+        threads: m.threads.filter((t: any) => t.kind !== 'working'),
+        agents: all.agents.filter((a: any) => a.creator === me.id || me.owner || me.admin),
+        skills: all.skills.filter((s: any) => s.creator === me.id || me.owner || me.admin),
+    };
     const takeOver = (repo: any) =>
         edit({
             title: 'Take over ' + (repo.read_only ? repo.remote : repo.name),
@@ -334,7 +349,7 @@ export function Mission({
                         <div className="col-start-2 row-start-1 row-span-2 self-start">
                             <Actions>
                                 <IconButton
-                                    title="Mission details"
+                                    title={overview ? 'Workspace details' : 'Mission details'}
                                     onClick={() => {
                                         setRun('');
                                         setDetails(!details);
@@ -343,10 +358,10 @@ export function Mission({
                                     <PanelRight />
                                 </IconButton>
                                 <IconButton
-                                    title="Edit mission"
+                                    title={'Edit ' + place}
                                     onClick={() =>
                                         edit({
-                                            title: 'Edit mission',
+                                            title: 'Edit ' + place,
                                             op: 'mission.update',
                                             initial: {
                                                 mission: m.id,
@@ -354,7 +369,10 @@ export function Mission({
                                                 description: m.description,
                                             },
                                             fields: [
-                                                required('title', 'Mission title'),
+                                                required(
+                                                    'title',
+                                                    overview ? 'Workspace title' : 'Mission title',
+                                                ),
                                                 { key: 'description', label: 'Description', type: 'area' },
                                             ],
                                         })
@@ -557,7 +575,9 @@ export function Mission({
                                         <LockKeyhole className="size-4 shrink-0" aria-label="Private" />
                                     )}
                                     <h1 className="truncate text-base">
-                                        {m.kind === 'bot' ? m.title : t.thread.title}
+                                        {m.kind === 'bot' && t.thread.kind === 'main'
+                                            ? m.title
+                                            : t.thread.title}
                                     </h1>
                                     <IconButton title="Chat settings" onClick={() => setDetails(!details)}>
                                         <PanelRight />
@@ -578,11 +598,7 @@ export function Mission({
                                             <RowButton onClick={() => fork(true)}>
                                                 Ephemeral side chat
                                             </RowButton>
-                                            {m.kind !== 'bot' && (
-                                                <RowButton onClick={() => fork(false)}>
-                                                    Fork {label}
-                                                </RowButton>
-                                            )}
+                                            <RowButton onClick={() => fork(false)}>Fork {label}</RowButton>
                                         </div>
                                     )}
                                 </div>
@@ -612,6 +628,7 @@ export function Mission({
                         </div>
                         <Timeline
                             key={tid}
+                            focusMessage={focusMessage}
                             more={t.more}
                             inline={chat}
                             writable={writable}
@@ -642,9 +659,16 @@ export function Mission({
                                 queue={steer ? () => send(false) : undefined}
                                 options={
                                     <>
+                                        <IconButton
+                                            title={'Attach repository to ' + place}
+                                            onClick={() => attach()}
+                                        >
+                                            <GitBranch />
+                                        </IconButton>
                                         <ModelPicker
                                             key={tid}
                                             thread={tid}
+                                            available={all.agents.map((a: any) => a.model)}
                                             agents={sessionAgents}
                                             mentioned={addressed.map((p) => p.id)}
                                             changed={refresh}
@@ -698,14 +722,17 @@ export function Mission({
                                         </Button>
                                     </Notice>
                                 )}
-                                {active
-                                    .filter((r: any) => !t.messages.some((msg: any) => msg.id === r.trigger))
-                                    .map((r: any) => (
-                                        <Button key={r.id} onClick={() => setRun(r.id)}>
-                                            <Activity />
-                                            {r.agent_name || r.name || 'Agent'} is working
-                                        </Button>
-                                    ))}
+                                {!chat &&
+                                    active
+                                        .filter(
+                                            (r: any) => !t.messages.some((msg: any) => msg.id === r.trigger),
+                                        )
+                                        .map((r: any) => (
+                                            <Button key={r.id} onClick={() => setRun(r.id)}>
+                                                <Activity />
+                                                {r.agent_name || r.name || 'Agent'} is working
+                                            </Button>
+                                        ))}
                                 {(m.git_requests || []).map((remote: string) => (
                                     <Notice key={remote}>
                                         <span>
@@ -1086,22 +1113,11 @@ export function Mission({
                                 <AgentAccess
                                     key={overview ? m.id : tid}
                                     origin={overview ? m.id : tid}
-                                    mission={m.id}
-                                    missions={all.missions}
-                                    threads={m.threads.filter((x: any) => x.kind !== 'working')}
+                                    {...resources}
                                     label={overview ? 'workspace' : label}
                                 />
                             )}
-                            {!chat && (
-                                <AgentAccess
-                                    key={m.id}
-                                    origin={m.id}
-                                    mission={m.id}
-                                    missions={all.missions}
-                                    threads={m.threads.filter((x: any) => x.kind !== 'working')}
-                                    label="mission"
-                                />
-                            )}
+                            {!chat && <AgentAccess key={m.id} origin={m.id} {...resources} label="mission" />}
                             {chat && writable && !overview && (
                                 <Button
                                     onClick={() =>

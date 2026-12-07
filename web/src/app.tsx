@@ -1,5 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Bell, Check, ChevronRight, Flag, Inbox, Menu, MessageSquare, Plus, Search, X } from 'lucide-react';
+import {
+    Bell,
+    Check,
+    ChevronRight,
+    Flag,
+    Inbox,
+    LockKeyhole,
+    Menu,
+    MessageSquare,
+    Plus,
+    Search,
+    X,
+} from 'lucide-react';
 import { api, confirmMembershipChange } from './api';
 import { choice, type Form, options, required } from './forms';
 import { Auth } from './auth';
@@ -30,6 +42,7 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
         [page, setPage] = useState('Missions'),
         [mid, setMid] = useState(''),
         [tid, setTid] = useState(''),
+        [focusMessage, setFocusMessage] = useState(0),
         [m, setMission] = useState<any>(null),
         [t, setThread] = useState<any>(null);
     const [rev, setRev] = useState(0),
@@ -105,10 +118,15 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
             setForm(history.state?.rallyForm || null);
             if (address === lastAddress) return;
             lastAddress = address;
-            const [kind, key, _, rid] = address.slice(1).split('?')[0].split('/').map(decodeURIComponent);
+            const [kind, key, detail, rid] = address
+                .slice(1)
+                .split('?')[0]
+                .split('/')
+                .map(decodeURIComponent);
             setSidebar(false);
             setDetails(false);
-            setRun(rid || '');
+            setRun(detail === 'run' ? rid : '');
+            setFocusMessage(detail === 'message' ? Number(rid) : 0);
             if (kind === 'thread' && key) {
                 setPage('Mission');
                 setTid(key);
@@ -144,13 +162,26 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
                 setMission(mission);
                 setThread(thread);
             }
-        })().catch((e) => setError(e.message));
+        })().catch((e) => {
+            if (current) {
+                setMission(null);
+                setThread(null);
+                setError(e.message);
+            }
+        });
         return () => {
             current = false;
         };
     }, [mid, tid, tick, page]);
     useEffect(() => {
-        if (!t || page !== 'Mission' || (m?.kind === 'workspace' && !tid)) return;
+        if (
+            !t ||
+            page !== 'Mission' ||
+            t.thread.mission !== mid ||
+            (tid && t.thread.id !== tid) ||
+            (m?.kind === 'workspace' && !tid)
+        )
+            return;
         const thread = t.thread.id;
         const last = t.messages.at(-1)?.id;
         function seen() {
@@ -167,7 +198,7 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
             window.removeEventListener('focus', seen);
             document.removeEventListener('visibilitychange', seen);
         };
-    }, [page, tid, m?.kind, t?.thread.id, t?.messages.at(-1)?.id]);
+    }, [page, mid, tid, m?.kind, t?.thread.id, t?.messages.at(-1)?.id]);
     useEffect(() => {
         function key(e: KeyboardEvent) {
             if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -319,9 +350,13 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
                     </Notice>
                 )}
                 <div className={form ? 'hidden' : 'contents'}>
-                    {page === 'Mission' && m?.id === mid && t?.thread?.mission === mid ? (
+                    {page === 'Mission' &&
+                    m?.id === mid &&
+                    t?.thread?.mission === mid &&
+                    (!tid || t.thread.id === tid) ? (
                         <Mission
                             key={mid}
+                            focusMessage={focusMessage}
                             overview={m.kind === 'workspace' && !tid}
                             m={m}
                             t={t}
@@ -381,7 +416,15 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
                                                     onClick={() => selectMission(m.id)}
                                                 >
                                                     <span className="contents min-w-0 sm:grid sm:gap-1 [&>strong]:col-span-2 [&>strong]:text-sm [&>strong]:font-medium [&>code]:text-[11px] [&>code]:text-muted">
-                                                        <strong>{m.title}</strong>
+                                                        <strong>
+                                                            {m.private && (
+                                                                <LockKeyhole
+                                                                    className="me-1 inline size-3"
+                                                                    aria-label="Private"
+                                                                />
+                                                            )}
+                                                            {m.title}
+                                                        </strong>
                                                         <code>{m.id.toUpperCase()}</code>
                                                     </span>
                                                     {status && (
@@ -542,14 +585,7 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
                                 key={h.id}
                                 onClick={() => {
                                     setSearch(false);
-                                    selectThread(h.thread);
-                                    setTimeout(
-                                        () =>
-                                            document
-                                                .getElementById('msg-' + h.id)
-                                                ?.scrollIntoView({ block: 'center' }),
-                                        400,
-                                    );
+                                    nav('thread/' + h.thread + '/message/' + h.id);
                                 }}
                             >
                                 <MessageSquare />

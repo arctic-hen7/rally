@@ -43,7 +43,7 @@ export function MissionNav({
     }, [expanded, mission.id, revision, focusedThreads]);
     const threads = focusedThreads ?? loadedThreads;
     const groups =
-        mission.kind === 'workspace'
+        mission.kind === 'workspace' || mission.kind === 'bot'
             ? [{ label: 'Chats', rows: threads.filter((t) => t.kind !== 'working') }]
             : [
                   { label: 'Threads', rows: threads.filter((t) => t.kind === 'main' || t.kind === 'hosted') },
