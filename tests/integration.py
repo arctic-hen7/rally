@@ -357,6 +357,9 @@ class Suite:
         )
 
     def conversations(self):
+        # The catalogue loads in the background and omits hidden models
+        wait(lambda: self.req("models.list"), "The model catalogue never loaded")
+        assert [m["id"] for m in self.req("models.list")] == ["gpt-6.2-sol"]
         self.agent = self.req(
             "agent.create",
             {

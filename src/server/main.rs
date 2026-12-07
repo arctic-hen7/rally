@@ -52,6 +52,8 @@ pub struct App {
     git_lock: Arc<Mutex<()>>,
     skill_lock: Arc<Mutex<()>>,
     model: Option<model2vec_rs::model::StaticModel>,
+    // The harness's model catalogue, kept warm by `runtime::catalogue`
+    models: Arc<std::sync::RwLock<Value>>,
 }
 
 #[derive(Clone)]
@@ -203,6 +205,7 @@ async fn rpc(
         }
         s if s.starts_with("routing.") => routing::call(&app, &a, s, &data).await?,
         s if s.starts_with("connection.") => connections::call(&app, &a, s, &data).await?,
+        "models.list" => app.models.read().unwrap().clone(),
         "models.settings" => {
             admin(&a)?;
             let budget = data
@@ -341,6 +344,7 @@ pub async fn serve(provider: Arc<provider::Provider>) -> Result<()> {
         git_lock: Default::default(),
         skill_lock: Default::default(),
         model,
+        models: Arc::new(std::sync::RwLock::new(json!([]))),
     };
     let assets = PathBuf::from(var("RALLY_WEB_DIR", "web/dist"));
     let router = Router::new()
@@ -366,6 +370,7 @@ pub async fn serve(provider: Arc<provider::Provider>) -> Result<()> {
     engine::build(&app).await?;
     let worker = tokio::spawn(runtime::supervise(app.clone()));
     let maintenance = tokio::spawn(routines::maintenance(app.clone()));
+    let catalogue = tokio::spawn(runtime::catalogue(app.clone()));
     println!("Rally listening on {address}");
     axum::serve(listener, router)
         .with_graceful_shutdown(async move {
@@ -378,5 +383,6 @@ pub async fn serve(provider: Arc<provider::Provider>) -> Result<()> {
         .await?;
     worker.await??;
     maintenance.await??;
+    catalogue.await??;
     Ok(())
 }

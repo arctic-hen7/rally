@@ -84,6 +84,15 @@ for line in sys.stdin:
         if method == "thread/resume":
             assert params["threadId"] == native
         send({"id": req, "result": {"thread": {"id": native, "turns": [], "path": str(rollout)}}})
+    elif method == "model/list":
+        effort = lambda e: {"reasoningEffort": e, "description": e.title()}
+        send({"id": req, "result": {"nextCursor": None, "data": [
+            {"model": "gpt-6.2-sol", "displayName": "GPT-6.2-Sol", "description": "Everyday work",
+             "hidden": False, "isDefault": True, "defaultReasoningEffort": "medium",
+             "supportedReasoningEfforts": [effort(e) for e in ("low", "medium", "high")]},
+            {"model": "fixture-hidden", "displayName": "Hidden", "description": "", "hidden": True,
+             "isDefault": False, "defaultReasoningEffort": "low", "supportedReasoningEfforts": []},
+        ]}})
     elif method == "account/login/start":
         assert params["type"] == "chatgptAuthTokens"
         send({"id": req, "result": {"type": "chatgptAuthTokens"}})

@@ -110,6 +110,90 @@ pub async fn small_model(
     engine::output(cmd).await
 }
 
+/// Refresh the harness's model catalogue now and then, so pickers read a warm cache
+pub async fn catalogue(app: App) -> Result<()> {
+    let mut shutdown = app.shutdown.clone();
+    // ACP adapters choose models per session rather than through a catalogue
+    if var("RALLY_ADAPTER", "codex") == "acp" {
+        return Ok(());
+    }
+    loop {
+        tokio::select! {
+            listed = list_models(&app) => match listed {
+                Ok(models) => *app.models.write().unwrap() = models,
+                Err(e) => eprintln!("Could not refresh the model catalogue: {e:#}"),
+            },
+            _ = shutdown.changed() => return Ok(()),
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_secs(30 * 60)) => {}
+            _ = shutdown.changed() => return Ok(()),
+        }
+    }
+}
+
+async fn list_models(app: &App) -> Result<Value> {
+    let home = tempfile::TempDir::new_in(&app.root)?;
+    let lease = app.provider.prepare(app, home.path(), true)?;
+    let mut env = environment()?;
+    env.extend(lease.env.clone());
+    let program = var("RALLY_CODEX", "codex");
+    let mut cmd = engine::command(
+        app,
+        home.path(),
+        Some(home.path()),
+        &env,
+        None,
+        &program,
+        &["app-server", "--listen", "stdio://"],
+    )?;
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    let mut child = cmd.spawn()?;
+    let mut w = Wire {
+        input: child.stdin.take().unwrap(),
+        lines: BufReader::new(child.stdout.take().unwrap()).lines(),
+        next: 0,
+        auth: lease
+            .native_login
+            .clone()
+            .map(|v| (app.clone(), lease.ticket.clone(), v)),
+    };
+    w.call("initialize",json!({"clientInfo":{"name":"rally","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":true}})).await?;
+    w.send(json!({"method":"initialized"})).await?;
+    if let Some((_, _, login)) = w.auth.clone() {
+        w.call("account/login/start", login).await?;
+    }
+    let mut models = Vec::new();
+    let mut cursor = Value::Null;
+    loop {
+        let page = w.call("model/list", json!({"cursor": cursor})).await?;
+        for m in page["data"].as_array().into_iter().flatten() {
+            if m["hidden"] == true {
+                continue;
+            }
+            models.push(json!({
+                "id": m["model"],
+                "name": m["displayName"],
+                "description": m["description"],
+                "efforts": m["supportedReasoningEfforts"].as_array().into_iter().flatten()
+                    .map(|e| json!({"id": e["reasoningEffort"], "description": e["description"]}))
+                    .collect::<Vec<_>>(),
+                "effort": m["defaultReasoningEffort"],
+                "default": m["isDefault"],
+            }));
+        }
+        cursor = page["nextCursor"].clone();
+        if cursor.is_null() {
+            break;
+        }
+    }
+    child.kill().await.ok();
+    Ok(json!(models))
+}
+
 pub fn environment() -> Result<Vec<(String, String)>> {
     let map: std::collections::BTreeMap<String, String> =
         serde_json::from_str(&var("RALLY_RUNTIME_ENV", "{}"))?;

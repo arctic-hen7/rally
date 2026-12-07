@@ -179,6 +179,7 @@ const OPS: &[(&str, &str, &str)] = &[
         "cron timezone",
         "Preview the next scheduled runs",
     ),
+    ("models.list", "", "List the models hosted agents can use"),
     (
         "models.settings",
         "model loop_budget",
