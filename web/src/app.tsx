@@ -150,13 +150,24 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
         };
     }, [mid, tid, tick, page]);
     useEffect(() => {
-        if (t?.thread?.id && page === 'Mission') {
-            api('thread.seen', { thread: t.thread.id })
+        if (!t || page !== 'Mission' || (m?.kind === 'workspace' && !tid)) return;
+        const thread = t.thread.id;
+        const last = t.messages.at(-1)?.id;
+        function seen() {
+            if (document.visibilityState !== 'visible' || !document.hasFocus() || !last) return;
+            api('thread.seen', { thread, message: last })
                 .then(() => api('inbox.list'))
                 .then((inbox) => setAll((d: any) => ({ ...d, inbox })))
                 .catch(() => {});
         }
-    }, [page, t?.thread?.id, t?.messages?.length]);
+        seen();
+        window.addEventListener('focus', seen);
+        document.addEventListener('visibilitychange', seen);
+        return () => {
+            window.removeEventListener('focus', seen);
+            document.removeEventListener('visibilitychange', seen);
+        };
+    }, [page, tid, m?.kind, t?.thread.id, t?.messages.at(-1)?.id]);
     useEffect(() => {
         function key(e: KeyboardEvent) {
             if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -220,33 +231,32 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
             fields: [required('name', 'Topic name'), required('slug', 'Mission key prefix')],
             submit: 'Create topic',
         });
-    const newMission = (topic?: string) => {
-        if (!all.topics.length) {
-            openForm({
-                title: 'Create your first mission',
-                fields: [
-                    required('topicName', 'Topic name'),
-                    required('slug', 'Mission key prefix'),
-                    required('title', 'Mission title'),
-                    { key: 'repos', label: 'Repositories', type: 'repositories' },
-                ],
-                initial: { topicName: 'Engineering', slug: 'dev' },
-                submit: 'Create mission',
-                op: 'mission.bootstrap',
-            });
-            return;
-        }
+    const newMission = (topic?: string, kind = 'mission') => {
+        const label = kind === 'bot' ? 'bot chat' : kind;
+        const first = !all.topics.length;
         openForm({
-            title: 'New mission',
-            op: 'mission.create',
+            title: 'New ' + label,
+            op: first ? 'mission.bootstrap' : 'mission.create',
             fields: [
-                required('title', 'Mission title'),
+                required('title', 'Title'),
+                ...(kind === 'mission'
+                    ? []
+                    : [choice('agent', 'Agent', options(all.agents.filter((a: any) => a.introduce)))]),
+                ...(first
+                    ? [required('topicName', 'Topic name'), required('slug', 'Mission key prefix')]
+                    : [choice('topic', 'Topic', options(all.topics, 'slug'))]),
                 { key: 'repos', label: 'Repositories', type: 'repositories' },
-                choice('topic', 'Topic', options(all.topics, 'slug')),
                 { key: 'description', label: 'Description', type: 'area' },
+                ...(kind === 'bot' ? [] : [{ key: 'private', label: 'Private', type: 'checkbox' }]),
             ],
-            initial: { topic: topic || all.topics[0].slug },
-            submit: 'Create mission',
+            initial: {
+                kind,
+                private: kind !== 'mission',
+                topic: topic || all.topics[0]?.slug,
+                topicName: 'Engineering',
+                slug: 'dev',
+            },
+            submit: 'Create ' + label,
         });
     };
     if (me === undefined)
@@ -284,7 +294,7 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
                     >
                         <Menu />
                     </IconButton>
-                    <span>Workspace</span>
+                    <span>Rally</span>
                     <ChevronRight />
                     <Button tone="quiet" onClick={() => nav(page === 'Mission' ? 'Missions' : page)}>
                         {page === 'Mission' ? 'Missions' : page}
@@ -312,6 +322,7 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
                     {page === 'Mission' && m?.id === mid && t?.thread?.mission === mid ? (
                         <Mission
                             key={mid}
+                            overview={m.kind === 'workspace' && !tid}
                             m={m}
                             t={t}
                             all={all}
@@ -339,7 +350,9 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
                                 </EmptyState>
                             )}
                             {all.topics.map((top: any) => {
-                                const missions = all.missions.filter((m: any) => m.topic === top.slug);
+                                const missions = all.missions.filter(
+                                    (m: any) => m.topic === top.slug && (m.kind ?? 'mission') === 'mission',
+                                );
                                 return (
                                     <section
                                         className="mb-5 overflow-clip rounded-panel border border-line"

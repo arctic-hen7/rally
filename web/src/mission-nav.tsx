@@ -1,6 +1,6 @@
 import { RowButton } from './components/controls';
 import { useEffect, useState } from 'react';
-import { ChevronDown, ChevronRight, MessageSquare, Star, Terminal } from 'lucide-react';
+import { ChevronDown, ChevronRight, LockKeyhole, MessageSquare, Star, Terminal } from 'lucide-react';
 import { api } from './api';
 
 export type ThreadSummary = { id: string; kind: string; title: string };
@@ -13,7 +13,7 @@ export function MissionNav({
     openMission,
     openThread,
 }: {
-    mission: { id: string; title: string };
+    mission: { id: string; title: string; kind?: string; private?: boolean };
     active: boolean;
     thread?: string;
     revision: number;
@@ -42,10 +42,13 @@ export function MissionNav({
         };
     }, [expanded, mission.id, revision, focusedThreads]);
     const threads = focusedThreads ?? loadedThreads;
-    const groups = [
-        { label: 'Threads', rows: threads.filter((t) => t.kind === 'main' || t.kind === 'hosted') },
-        { label: 'External sessions', rows: threads.filter((t) => t.kind === 'external') },
-    ];
+    const groups =
+        mission.kind === 'workspace'
+            ? [{ label: 'Chats', rows: threads.filter((t) => t.kind !== 'working') }]
+            : [
+                  { label: 'Threads', rows: threads.filter((t) => t.kind === 'main' || t.kind === 'hosted') },
+                  { label: 'External sessions', rows: threads.filter((t) => t.kind === 'external') },
+              ];
     return (
         <div className="mission-tree">
             <div
@@ -68,6 +71,7 @@ export function MissionNav({
                     onClick={() => openMission(mission.id)}
                 >
                     <span>{mission.title}</span>
+                    {mission.private && <LockKeyhole aria-label="Private" size={12} />}
                     <code>#{mission.id.split('-').at(-1)}</code>
                 </button>
             </div>
@@ -79,7 +83,7 @@ export function MissionNav({
                         </small>
                     )}
                     {groups.map(({ label, rows }) => (
-                        <details key={label} open={label === 'Threads' || undefined}>
+                        <details key={label} open={label !== 'External sessions' || undefined}>
                             <summary>
                                 {label}
                                 <small>{rows.length}</small>

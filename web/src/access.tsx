@@ -15,12 +15,14 @@ import { FieldError, Section, SettingRow, Notice } from './components/layout';
 
 export function ModelSettings() {
     const [model, setModel] = useState(''),
+        [budget, setBudget] = useState(12),
         [provider, setProvider] = useState<any>(null),
         [message, setMessage] = useState('');
     useEffect(() => {
         api('models.settings')
             .then((r) => {
                 setModel(r.model);
+                setBudget(r.loop_budget);
                 setProvider(r.provider);
             })
             .catch((e) => setMessage(e.message));
@@ -32,18 +34,28 @@ export function ModelSettings() {
                 onSubmit={async (e) => {
                     e.preventDefault();
                     try {
-                        await api('models.settings', { model });
-                        setMessage('Saved. The next WIP summary uses this model.');
+                        await api('models.settings', { model, loop_budget: budget });
+                        setMessage('Saved.');
                     } catch (err: any) {
                         setMessage(err.message);
                     }
                 }}
             >
                 <FieldLabel>
-                    WIP summary model
+                    Small model
                     <Input required value={model} onChange={(e) => setModel(e.target.value)} />
                 </FieldLabel>
-                <Button type="submit">Save model</Button>
+                <FieldLabel>
+                    Loop budget
+                    <Input
+                        type="number"
+                        min={1}
+                        required
+                        value={budget}
+                        onChange={(e) => setBudget(e.target.valueAsNumber)}
+                    />
+                </FieldLabel>
+                <Button type="submit">Save settings</Button>
                 {provider?.error && <FieldError>{provider.error}</FieldError>}
                 {message && <small role="status">{message}</small>}
             </form>

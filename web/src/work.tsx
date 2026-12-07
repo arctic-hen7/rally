@@ -1,3 +1,4 @@
+import { ChatComposer } from './chat';
 import { FieldError, Panel, PanelBody, PanelHeader } from './components/layout';
 import { useEffect, useState } from 'react';
 import { ArrowUp, CircleHelp, OctagonPause, PanelRightClose, Radio, X } from 'lucide-react';
@@ -161,11 +162,12 @@ export function Working({ id, close, tick, refresh }: any) {
                 ))}
             </PanelBody>
             {active && (
-                <form
-                    data-composer=""
-                    className="m-3 grid gap-2 rounded-panel border border-control bg-elevated p-2 focus-within:border-muted [&>div]:flex [&>div]:items-center [&>div]:justify-between"
-                    onSubmit={async (e) => {
-                        e.preventDefault();
+                <ChatComposer
+                    title={'@' + run.name}
+                    value={body}
+                    change={setBody}
+                    disabled={!body.trim() || busy}
+                    send={async () => {
                         setBusy(true);
                         try {
                             await api('run.steer', { run: id, body });
@@ -177,18 +179,8 @@ export function Working({ id, close, tick, refresh }: any) {
                             setBusy(false);
                         }
                     }}
-                >
-                    {error && <FieldError>{error}</FieldError>}
-                    <textarea
-                        className="block min-h-12 w-full resize-none bg-transparent px-3 py-2 text-[15px] leading-relaxed text-ink outline-none! placeholder:text-muted pointer-coarse:text-base [@media(max-height:480px)]:h-10 [@media(max-height:480px)]:min-h-10"
-                        placeholder={'Steer @' + run.name + '…'}
-                        required
-                        value={body}
-                        onChange={(e) => setBody(e.target.value)}
-                    />
-                    <div>
+                    options={
                         <Button
-                            type="button"
                             onClick={async () => {
                                 try {
                                     await api('run.stop', { run: id });
@@ -201,13 +193,68 @@ export function Working({ id, close, tick, refresh }: any) {
                             <OctagonPause />
                             Stop
                         </Button>
-                        <Button type="submit" tone="primary" disabled={!body.trim() || busy}>
-                            <ArrowUp />
-                            Steer
-                        </Button>
-                    </div>
-                </form>
+                    }
+                >
+                    {error && <FieldError>{error}</FieldError>}
+                </ChatComposer>
             )}
         </Panel>
+    );
+}
+
+export function InlineWork({ run, writable }: any) {
+    const active = ['working', 'queued', 'waiting', 'interrupted', 'continuing', 'stopping'].includes(
+        run.status,
+    );
+    const [expanded, setExpanded] = useState(false),
+        [detail, setDetail] = useState<any>(),
+        [error, setError] = useState('');
+    useEffect(() => {
+        if (!active && !expanded && !run.has_questions) return;
+        let live = true;
+        const load = () =>
+            api('run.show', { run: run.id })
+                .then((r) => {
+                    if (live) setDetail(r);
+                })
+                .catch((e) => {
+                    if (live) setError(e.message);
+                });
+        load();
+        const timer = active ? setInterval(load, 1000) : undefined;
+        return () => {
+            live = false;
+            clearInterval(timer);
+        };
+    }, [run.id, active, expanded, run.has_questions]);
+    const duration = Math.max(0, Math.round((Date.parse(run.updated) - Date.parse(run.started)) / 1000)) || 0;
+    return (
+        <div className="mt-2 border-s-2 border-control ps-3 text-sm text-muted">
+            <button aria-expanded={active || expanded} onClick={() => setExpanded(!expanded)}>
+                {active ? 'Thinking' : 'Thought for ' + duration + 's'}
+            </button>
+            {(active || expanded) && (
+                <>
+                    {detail?.activity
+                        ?.filter((m: any) => m.body !== detail?.partial?.trim())
+                        .map((m: any) => (
+                            <Body key={m.id} text={m.body} />
+                        ))}
+                    {active && detail?.partial && <Body text={detail.partial} />}
+                    {error && <FieldError>{error}</FieldError>}
+                </>
+            )}
+            {writable &&
+                detail?.questions
+                    ?.filter((q: any) => !q.answer)
+                    .map((q: any) => (
+                        <Questions
+                            key={q.id}
+                            q={q}
+                            run={run.id}
+                            changed={() => api('run.show', { run: run.id }).then(setDetail)}
+                        />
+                    ))}
+        </div>
     );
 }

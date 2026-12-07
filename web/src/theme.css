@@ -91,3 +91,17 @@
 @utility safe-bottom {
     padding-bottom: max(var(--bottom-gap, 1rem), env(safe-area-inset-bottom));
 }
+
+@media (pointer: coarse) and (max-width: 760px) {
+    .composer-box:not(:focus-within):has(textarea:placeholder-shown) {
+        display: flex;
+        align-items: center;
+    }
+    .composer-box:not(:focus-within):has(textarea:placeholder-shown) .composer-options {
+        display: none;
+    }
+}
+@media (prefers-reduced-motion: no-preference) {
+    .send-options { animation: send-options-in 100ms ease-out; }
+    @keyframes send-options-in { from { opacity: 0; } to { opacity: 1; } }
+}

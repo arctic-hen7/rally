@@ -26,7 +26,7 @@ const navigation = [
 
 type SidebarProps = {
     topics: { slug: string; name: string }[];
-    missions: { id: string; title: string; topic: string }[];
+    missions: { id: string; title: string; topic: string; kind?: string; private?: boolean }[];
     currentMission: { id: string; threads: ThreadSummary[] } | null;
     missionId: string;
     threadId?: string;
@@ -36,7 +36,7 @@ type SidebarProps = {
     unread: number;
     open: boolean;
     nav: (address: string) => void;
-    newMission: (topic?: string) => void;
+    newMission: (topic?: string, kind?: string) => void;
     newTopic: () => void;
     search: () => void;
     close: () => void;
@@ -144,7 +144,13 @@ export function Sidebar({
                                         className="ml-auto text-[11px] tabular-nums text-muted"
                                         title="Missions"
                                     >
-                                        {missions.filter((row) => row.topic === topic.slug).length}
+                                        {
+                                            missions.filter(
+                                                (row) =>
+                                                    row.topic === topic.slug &&
+                                                    (row.kind ?? 'mission') === 'mission',
+                                            ).length
+                                        }
                                     </small>
                                 </RowButton>
                                 <IconButton
@@ -156,7 +162,9 @@ export function Sidebar({
                             </div>
                             {!collapsed.includes(topic.slug) &&
                                 missions
-                                    .filter((m) => m.topic === topic.slug)
+                                    .filter(
+                                        (m) => m.topic === topic.slug && (m.kind ?? 'mission') === 'mission',
+                                    )
                                     .map((row) => (
                                         <MissionNav
                                             key={row.id}
@@ -174,6 +182,35 @@ export function Sidebar({
                                         />
                                     ))}
                         </div>
+                    ))}
+                    {(['workspace', 'bot'] as const).map((kind) => (
+                        <section key={kind}>
+                            <div className="mt-4 flex items-center justify-between px-2 text-xs font-medium text-muted">
+                                {kind === 'bot' ? 'Bot chats' : 'Workspaces'}
+                                <IconButton
+                                    title={kind === 'bot' ? 'New bot chat' : 'New workspace'}
+                                    onClick={() => newMission(undefined, kind)}
+                                >
+                                    <Plus />
+                                </IconButton>
+                            </div>
+                            {missions
+                                .filter((row) => row.kind === kind)
+                                .map((row) => (
+                                    <MissionNav
+                                        key={row.id}
+                                        mission={row}
+                                        active={missionId === row.id}
+                                        thread={threadId}
+                                        revision={revision}
+                                        focusedThreads={
+                                            currentMission?.id === row.id ? currentMission.threads : undefined
+                                        }
+                                        openMission={(id) => nav('mission/' + id)}
+                                        openThread={(id) => nav('thread/' + id)}
+                                    />
+                                ))}
+                        </section>
                     ))}
                 </div>
                 <button
