@@ -41,6 +41,8 @@ Password login accepts `--email` and prompts for the password. Use `login --oidc
 
 The example creates `~/rally/dev-12` and changes into it. For Zsh use `rally shell-init zsh`. For Fish use `rally shell-init fish | source`. Without a shell function, `open` prints the command to enter the new directory. Without a configured directory, run it from an empty directory. Local Git uses your existing credentials. Use `rally sync` to refresh hosted status, local branch state and skills. A conflicting checkout is preserved.
 
+Use `rally open dev-12 --path DIRECTORY` to choose a checkout. Use `rally sync --path DIRECTORY` to update that registered checkout. For a workspace, `rally chat dev-12` starts a local native chat. It reuses a private temporary checkout for the current operating-system user, Rally account, server and workspace, syncing before each subsequent launch. Set `RALLY_LOCAL_HARNESS` to `codex` or `claude` to override automatic detection. Resume with `rally chat dev-12 --resume LOCAL_HARNESS_ID`. Install the standard Rally capture hooks for that client to publish the transcript. The native chat uses your local Rally identity.
+
 The mission root contains a marker, skill bundles and zero or more child checkouts. `rally path '#dev-12'` prints its location. Delete or move the root to retire it locally. `rally mission list --local` prunes stale registrations. A new profile has its own URL, token and `missions.json`. For example, add these aliases and configure each profile's directory once:
 
 ```sh

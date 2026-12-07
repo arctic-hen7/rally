@@ -2,7 +2,7 @@
 
 ## Define a role
 
-In Agents, create a handle, choose a model and reasoning effort supported by your provider, and write developer instructions. Reasoning effort defaults to `medium` for new and existing agents. The editor suggests `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` and `ultra`. You can also type a provider-specific value. Give roles the context that makes them useful across tasks. For example, a reviewer can carry the team's compatibility policy and use the same editing and research tools as an implementer. The creator, workspace admins and organisation owner can edit a role. Changes apply to the next dispatch. Steering or resuming a run keeps the model and effort it started with.
+In Agents, create a handle, choose a model and reasoning effort supported by your provider, and write developer instructions. Reasoning effort defaults to `medium` for new and existing agents. The editor suggests `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` and `ultra`. You can also type a provider-specific value. Give roles the context that makes them useful across tasks. For example, a reviewer can carry the team's compatibility policy and use the same editing and research tools as an implementer. The creator, workspace admins and organisation owner can edit a role. Instruction changes apply to the next hosted turn. Inviting an agent snapshots its default model and effort for the mission. Steering or resuming a run keeps the model and effort it started with.
 
 Mention a role in a hosted thread to start it. An agent has one persistent native harness session per thread. Rally delivers unseen messages in order followed by the full addressing message. When the unseen history exceeds 100,000 characters the worker receives a file reference. An interrupted active session resumes with “We got interrupted, continue”. The working pane carries questions, steering and streamed output. Its final reply goes back into the parent conversation.
 
@@ -27,15 +27,25 @@ env_key = "TEAM_GATEWAY_TOKEN"
 wire_api = "responses"
 ```
 
-Select this file with `--codex-config` or `RALLY_CODEX_CONFIG`, enable bypass mode, and put `TEAM_GATEWAY_TOKEN` in the provider dotenv file described in the installation guide. Each role chooses its own model ID. New roles start with `gpt-6.2-sol`. Owners and admins can change the organisation’s WIP summary model in **Settings → Models** or with `rally models settings --model MODEL`. It defaults to `gpt-6-luna`.
+Select this file with `--codex-config` or `RALLY_CODEX_CONFIG`, enable bypass mode, and put `TEAM_GATEWAY_TOKEN` in the provider dotenv file described in the installation guide. Each role chooses its own model ID. New roles start with `gpt-6.2-sol`. Owners and admins can change the organisation’s small model for chat titles and WIP summaries in **Settings → Models** or with `rally models settings --model MODEL`. It defaults to `gpt-6-luna`.
 
 Rally starts a container for each hosted invocation, bind-mounts the mission directory and session state, and removes the container when the invocation finishes. Concurrent threads share checkout files. Each new process receives the current secret values. A running process, including one receiving steer messages, keeps its launch environment. A routine runs in its own container and temporary workspace.
 
 ## Private resources and scoped secrets
 
-In an agent or skill’s **Access** section, choose **Make private** and invite individual people or groups. The creator and workspace administrators can manage access and secrets. Existing attachments survive a change to private. Inviting a private agent permits everyone in that mission to use it. Confirm the audience in the composer when you invite it. Attaching a private skill to an organisation-wide agent exposes that skill and its capabilities to everyone who can use the agent. The skill’s Access section lists its attachments. A hosted agent still searches with the authority of its dispatcher.
+In an agent or skill’s **Access** section, choose **Make private** and invite individual people or groups. The creator and workspace administrators can manage access and secrets. Existing attachments survive a change to private. Inviting a private agent permits everyone in that mission to use it. Confirm the audience in the composer when you invite it. Attaching a private skill to an organisation-wide agent exposes that skill and its capabilities to everyone who can use the agent. The skill’s Access section lists its attachments. Hosted searches require both a token grant and access for the human dispatcher.
 
 Open **Manage secrets** on a mission, skill or agent to add, reveal, edit or delete environment variables. A mission member can read and edit that mission’s values. A skill contributes its values wherever it is attached. Direct mission or agent definitions override their own attached skills. If two skills on the same target supply the same key, add an explicit override on the target or detach a skill. At launch the agent environment overlays the mission environment. Agent-only secrets stay within that invocation’s container. The server stores encrypted values and checksums of current values. Local workspaces receive the effective mission values through the CLI.
+
+## Hosted Rally access
+
+A hosted credential is an opaque random 32-byte token. Rally looks up its digest and resolves grants on the server on each call. Grants pair actions with an exact resource, a mission including its threads, or all resources the issuer may use. The operation catalogue is available through `rally access roles`. A scoped personal token uses the same grants, for example `rally token create --name reports --role reader --target dev-12`.
+
+Mission threads start with mission recall, bot chats with their own transcript, and workspace chats with no transcript search grant. Use chat or mission settings to grant a role proactively. For a personal bot that manages work across Rally, choose **Full Rally access** and **All resources I can access**. Select the delegation checkbox when its routines should be allowed that access. Other presets cover reading, participation, coordination, mission management, repository work, editing agents and skills, automation, secrets, account settings, and organisation administration.
+
+During a hosted turn an agent can run `rally access request --role reader --target dev-12 --reason "Find the release decision"`. For a single action use `--permission ACTION` instead. The command returns immediately. The dispatcher sees the reason and can deny, allow for the turn, or allow for the thread or chat. Approval steers an active turn or starts a follow-up if the turn ended. The transcript records the decision.
+
+A bot’s routine defaults to posting, addressing an agent and creating a side session at its destination. A custom routine policy is an array of grants with `target`, `actions` and optional `delegable` fields. A hosted creator can delegate only a subset of its delegable grants. Independent user-authored routines can supply a destination with `--thread`. The **Loop budget** in organisation settings limits automated dispatches from the same root message. If the held message is still the latest, a person can allow it through and start a fresh budget.
 
 ## Share skills
 
