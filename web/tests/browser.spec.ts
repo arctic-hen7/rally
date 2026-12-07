@@ -277,7 +277,7 @@ test('workspace settings save a status color and the new agent page supplies its
         await expect(page.locator(`#effort-suggestions option[value="${level}"]`)).toHaveCount(1);
     }
     await page.getByLabel('Agent handle').fill('browser-reviewer');
-    await page.getByLabel('Developer instructions').fill('Review release notes.');
+    await expect(page.getByLabel('Agent instructions')).toHaveValue('');
     await effort.fill('max');
     await page.getByRole('button', { name: 'Create agent' }).click();
     await page.locator('.resource-row').filter({ hasText: 'browser-reviewer' }).click();
@@ -501,7 +501,6 @@ test.describe('Mobile workspace chat', () => {
         const result = await page.request.post('/api/mission.create', {
             data: {
                 title: 'Personal planning',
-                topic: mission.split('-')[0],
                 kind: 'workspace',
                 agent: agent.id,
             },
@@ -548,7 +547,6 @@ test('an addressed agent is preselected and mixed busy and idle agents can be qu
     const name = 'peer-' + Date.now();
     const peer = await call('agent.create', { name, model: 'peer-model' });
     const { thread } = await call('mission.create', {
-        topic: mission.split('-')[0],
         title: 'Multiple agents',
     });
     const active = await call('post', { thread, body: 'HOLD', mentions: [engineer.id], confirm: true });

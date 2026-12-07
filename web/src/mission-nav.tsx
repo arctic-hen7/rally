@@ -72,7 +72,7 @@ export function MissionNav({
                 >
                     <span>{mission.title}</span>
                     {mission.private && <LockKeyhole aria-label="Private" size={12} />}
-                    <code>#{mission.id.split('-').at(-1)}</code>
+                    <code>#{mission.id.split('-').at(-1)?.replace(/^m_/, '')}</code>
                 </button>
             </div>
             {expanded && (

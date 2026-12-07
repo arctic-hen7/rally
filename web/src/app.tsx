@@ -264,18 +264,23 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
         });
     const newMission = (topic?: string, kind = 'mission') => {
         const label = kind === 'bot' ? 'bot chat' : kind;
-        const first = !all.topics.length;
         openForm({
             title: 'New ' + label,
-            op: first ? 'mission.bootstrap' : 'mission.create',
+            op: 'mission.create',
             fields: [
                 required('title', 'Title'),
                 ...(kind === 'mission'
                     ? []
                     : [choice('agent', 'Agent', options(all.agents.filter((a: any) => a.introduce)))]),
-                ...(first
-                    ? [required('topicName', 'Topic name'), required('slug', 'Mission key prefix')]
-                    : [choice('topic', 'Topic', options(all.topics, 'slug'))]),
+                ...(kind === 'mission' && all.topics.length
+                    ? [
+                          {
+                              key: 'topic',
+                              label: 'Topic',
+                              options: [{ value: '', label: 'No topic' }, ...options(all.topics, 'slug')],
+                          },
+                      ]
+                    : []),
                 { key: 'repos', label: 'Repositories', type: 'repositories' },
                 { key: 'description', label: 'Description', type: 'area' },
                 ...(kind === 'bot' ? [] : [{ key: 'private', label: 'Private', type: 'checkbox' }]),
@@ -283,12 +288,37 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
             initial: {
                 kind,
                 private: kind !== 'mission',
-                topic: topic || all.topics[0]?.slug,
-                topicName: 'Engineering',
-                slug: 'dev',
+                ...(topic ? { topic } : {}),
             },
             submit: 'Create ' + label,
         });
+    };
+    const missions = all.missions.filter((row: any) => (row.kind ?? 'mission') === 'mission');
+    const standaloneMissions = missions.filter((row: any) => !row.topic);
+    const renderMission = (m: any) => {
+        const status = all.statuses.find((s: any) => s.id === m.status);
+        return (
+            <button
+                className="grid w-full grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-1 border-t border-line px-4 py-3 text-left outline-offset-[-3px] hover:bg-surface sm:grid-cols-[minmax(0,1fr)_auto_auto] [&>svg]:col-start-3 [&>svg]:row-start-1 [&>svg]:row-span-2 [&>svg]:size-4 [&>svg]:text-muted sm:[&>svg]:row-span-1"
+                key={m.id}
+                onClick={() => selectMission(m.id)}
+            >
+                <span className="contents min-w-0 sm:grid sm:gap-1 [&>strong]:col-span-2 [&>strong]:text-sm [&>strong]:font-medium [&>code]:text-[11px] [&>code]:text-muted">
+                    <strong>
+                        {m.private && <LockKeyhole className="me-1 inline size-3" aria-label="Private" />}
+                        {m.title}
+                    </strong>
+                    <code>{m.id.toUpperCase()}</code>
+                </span>
+                {status && (
+                    <span className="inline-flex max-w-full items-center gap-1.5 justify-self-start rounded-full border border-line bg-surface px-2 py-0.5 text-xs text-secondary">
+                        <StatusDot color={status.color} />
+                        {status.name}
+                    </span>
+                )}
+                <ChevronRight />
+            </button>
+        );
     };
     if (me === undefined)
         return (
@@ -313,7 +343,6 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
                 unread={all.inbox.filter((item: any) => !item.seen).length}
                 nav={nav}
                 newMission={newMission}
-                newTopic={newTopic}
                 search={() => setSearch(true)}
             />
             <main className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -374,72 +403,57 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
                     ) : page === 'Missions' ? (
                         <Page>
                             <PageHeader title="Missions">
-                                <Button tone="primary" onClick={() => newMission()}>
-                                    <Plus />
-                                    New mission
-                                </Button>
+                                <div className="ms-auto flex flex-wrap justify-end gap-2">
+                                    <Button tone="quiet" onClick={newTopic}>
+                                        New topic
+                                    </Button>
+                                    <Button tone="primary" onClick={() => newMission()}>
+                                        <Plus />
+                                        New mission
+                                    </Button>
+                                </div>
                             </PageHeader>
-                            {!all.missions.length && (
+                            {all.topics.map((topic: any) => {
+                                const rows = missions.filter((row: any) => row.topic === topic.slug);
+                                return (
+                                    <section
+                                        className="relative mb-5 overflow-clip rounded-panel border border-line"
+                                        key={topic.slug}
+                                    >
+                                        <details className="group" open>
+                                            <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 bg-surface px-4 pe-14 text-[13px] [&::-webkit-details-marker]:hidden">
+                                                <ChevronRight className="size-4 shrink-0 text-muted group-open:rotate-90" />
+                                                <span className="inline-block size-2 shrink-0 rounded-[3px] bg-violet-mark" />
+                                                <b>{topic.name}</b>
+                                                <span className="inline-flex min-w-5 justify-center rounded-md bg-elevated px-1.5 text-[11px] font-medium text-muted tabular-nums">
+                                                    {rows.length}
+                                                </span>
+                                            </summary>
+                                            {rows.map(renderMission)}
+                                        </details>
+                                        <IconButton
+                                            className="absolute top-0 end-2 h-11"
+                                            title={'Add mission to ' + topic.name}
+                                            onClick={() => newMission(topic.slug)}
+                                        >
+                                            <Plus />
+                                        </IconButton>
+                                    </section>
+                                );
+                            })}
+                            {standaloneMissions.length > 0 && (
+                                <section
+                                    aria-label="Missions without a topic"
+                                    className="overflow-clip rounded-panel border border-line [&>button:first-child]:border-t-0"
+                                >
+                                    {standaloneMissions.map(renderMission)}
+                                </section>
+                            )}
+                            {!missions.length && (
                                 <EmptyState icon={<Flag />} title="No missions yet">
                                     <Button onClick={() => newMission()}>Create your first mission</Button>
                                 </EmptyState>
                             )}
-                            {all.topics.map((top: any) => {
-                                const missions = all.missions.filter(
-                                    (m: any) => m.topic === top.slug && (m.kind ?? 'mission') === 'mission',
-                                );
-                                return (
-                                    <section
-                                        className="mb-5 overflow-clip rounded-panel border border-line"
-                                        key={top.slug}
-                                    >
-                                        <header className="flex items-center gap-2 bg-surface px-4 py-1.5 text-[13px]">
-                                            <span className="inline-block size-2 shrink-0 rounded-[3px] bg-violet-mark" />
-                                            <b>{top.name}</b>
-                                            <span className="inline-flex min-w-5 justify-center rounded-md bg-elevated px-1.5 text-[11px] font-medium text-muted tabular-nums">
-                                                {missions.length}
-                                            </span>
-                                            <div className="flex-1" />
-                                            <IconButton
-                                                title={'Add mission to ' + top.name}
-                                                onClick={() => newMission(top.slug)}
-                                            >
-                                                <Plus />
-                                            </IconButton>
-                                        </header>
-                                        {missions.map((m: any) => {
-                                            const status = all.statuses.find((s: any) => s.id === m.status);
-                                            return (
-                                                <button
-                                                    className="grid w-full grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-1 border-t border-line px-4 py-3 text-left outline-offset-[-3px] hover:bg-surface sm:grid-cols-[minmax(0,1fr)_auto_auto] [&>svg]:col-start-3 [&>svg]:row-start-1 [&>svg]:row-span-2 [&>svg]:size-4 [&>svg]:text-muted sm:[&>svg]:row-span-1"
-                                                    key={m.id}
-                                                    onClick={() => selectMission(m.id)}
-                                                >
-                                                    <span className="contents min-w-0 sm:grid sm:gap-1 [&>strong]:col-span-2 [&>strong]:text-sm [&>strong]:font-medium [&>code]:text-[11px] [&>code]:text-muted">
-                                                        <strong>
-                                                            {m.private && (
-                                                                <LockKeyhole
-                                                                    className="me-1 inline size-3"
-                                                                    aria-label="Private"
-                                                                />
-                                                            )}
-                                                            {m.title}
-                                                        </strong>
-                                                        <code>{m.id.toUpperCase()}</code>
-                                                    </span>
-                                                    {status && (
-                                                        <span className="inline-flex max-w-full items-center gap-1.5 justify-self-start rounded-full border border-line bg-surface px-2 py-0.5 text-xs text-secondary">
-                                                            <StatusDot color={status.color} />
-                                                            {status.name}
-                                                        </span>
-                                                    )}
-                                                    <ChevronRight />
-                                                </button>
-                                            );
-                                        })}
-                                    </section>
-                                );
-                            })}
                         </Page>
                     ) : page === 'Inbox' ? (
                         <Page>
@@ -517,7 +531,7 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
                         changed={refresh}
                         close={() => history.back()}
                         saved={(result) => {
-                            if (['mission.bootstrap', 'mission.create', 'thread.create'].includes(form.op!)) {
+                            if (['mission.create', 'thread.create'].includes(form.op!)) {
                                 const target = form.op === 'thread.create' ? 'thread' : 'mission';
                                 history.replaceState(null, '', '#' + target + '/' + result.id);
                                 window.dispatchEvent(new HashChangeEvent('hashchange'));

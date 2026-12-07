@@ -26,7 +26,7 @@ const navigation = [
 
 type SidebarProps = {
     topics: { slug: string; name: string }[];
-    missions: { id: string; title: string; topic: string; kind?: string; private?: boolean }[];
+    missions: { id: string; title: string; topic: string | null; kind?: string; private?: boolean }[];
     currentMission: { id: string; threads: ThreadSummary[] } | null;
     missionId: string;
     threadId?: string;
@@ -37,7 +37,6 @@ type SidebarProps = {
     open: boolean;
     nav: (address: string) => void;
     newMission: (topic?: string, kind?: string) => void;
-    newTopic: () => void;
     search: () => void;
     close: () => void;
 };
@@ -55,11 +54,23 @@ export function Sidebar({
     open,
     nav,
     newMission,
-    newTopic,
     search,
     close,
 }: SidebarProps) {
     const [collapsed, setCollapsed] = useState<string[]>([]);
+    const missionRows = missions.filter((row) => (row.kind ?? 'mission') === 'mission');
+    const renderMission = (row: SidebarProps['missions'][number]) => (
+        <MissionNav
+            key={row.id}
+            mission={row}
+            active={page === 'Mission' && missionId === row.id}
+            thread={threadId}
+            revision={revision}
+            focusedThreads={currentMission?.id === row.id ? currentMission.threads : undefined}
+            openMission={(id) => nav('mission/' + id)}
+            openThread={(id) => nav('thread/' + id)}
+        />
+    );
     return (
         <>
             {open && (
@@ -110,83 +121,13 @@ export function Sidebar({
                         </RowButton>
                     ))}
                 </nav>
-                <div className="mt-6 flex items-center justify-between px-2 text-xs font-medium text-muted">
-                    <span>Topics</span>
-                    <IconButton title="New topic" onClick={newTopic}>
-                        <Plus />
-                    </IconButton>
-                </div>
-                <div className="min-h-12 flex-1 overflow-y-auto overscroll-contain [@media(max-height:480px)]:flex-none [@media(max-height:480px)]:overflow-visible">
-                    {topics.map((topic) => (
-                        <div key={topic.slug}>
-                            <div className="flex min-w-0 items-center">
-                                <RowButton
-                                    compact
-                                    aria-expanded={!collapsed.includes(topic.slug)}
-                                    onClick={() =>
-                                        setCollapsed(
-                                            collapsed.includes(topic.slug)
-                                                ? collapsed.filter((x) => x !== topic.slug)
-                                                : [...collapsed, topic.slug],
-                                        )
-                                    }
-                                >
-                                    {collapsed.includes(topic.slug) ? <ChevronRight /> : <ChevronDown />}
-                                    <span className="inline-block size-2 shrink-0 rounded-[3px] bg-violet-mark" />
-                                    <span className="truncate">{topic.name}</span>
-                                    <code
-                                        className="max-w-16 truncate font-mono text-[10px] text-muted"
-                                        title={topic.slug.toUpperCase()}
-                                    >
-                                        ({topic.slug.toUpperCase()})
-                                    </code>
-                                    <small
-                                        className="ml-auto text-[11px] tabular-nums text-muted"
-                                        title="Missions"
-                                    >
-                                        {
-                                            missions.filter(
-                                                (row) =>
-                                                    row.topic === topic.slug &&
-                                                    (row.kind ?? 'mission') === 'mission',
-                                            ).length
-                                        }
-                                    </small>
-                                </RowButton>
-                                <IconButton
-                                    title={'New mission in ' + topic.name}
-                                    onClick={() => newMission(topic.slug)}
-                                >
-                                    <Plus />
-                                </IconButton>
-                            </div>
-                            {!collapsed.includes(topic.slug) &&
-                                missions
-                                    .filter(
-                                        (m) => m.topic === topic.slug && (m.kind ?? 'mission') === 'mission',
-                                    )
-                                    .map((row) => (
-                                        <MissionNav
-                                            key={row.id}
-                                            mission={row}
-                                            active={page === 'Mission' && missionId === row.id}
-                                            thread={threadId}
-                                            revision={revision}
-                                            focusedThreads={
-                                                page === 'Mission' && currentMission?.id === row.id
-                                                    ? currentMission.threads
-                                                    : undefined
-                                            }
-                                            openMission={(id) => nav('mission/' + id)}
-                                            openThread={(id) => nav('thread/' + id)}
-                                        />
-                                    ))}
-                        </div>
-                    ))}
-                    {(['workspace', 'bot'] as const).map((kind) => (
+                <div className="mt-6 min-h-12 space-y-4 flex-1 overflow-y-auto overscroll-contain [@media(max-height:480px)]:flex-none [@media(max-height:480px)]:overflow-visible">
+                    {(['bot', 'workspace'] as const).map((kind) => (
                         <section key={kind}>
-                            <div className="mt-4 flex items-center justify-between px-2 text-xs font-medium text-muted">
-                                {kind === 'bot' ? 'Bot chats' : 'Workspaces'}
+                            <div className="flex items-center justify-between px-2 text-xs font-medium text-muted">
+                                <h2 className="text-xs font-medium">
+                                    {kind === 'bot' ? 'Bot chats' : 'Workspaces'}
+                                </h2>
                                 <IconButton
                                     title={kind === 'bot' ? 'New bot chat' : 'New workspace'}
                                     onClick={() => newMission(undefined, kind)}
@@ -194,24 +135,62 @@ export function Sidebar({
                                     <Plus />
                                 </IconButton>
                             </div>
-                            {missions
-                                .filter((row) => row.kind === kind)
-                                .map((row) => (
-                                    <MissionNav
-                                        key={row.id}
-                                        mission={row}
-                                        active={missionId === row.id}
-                                        thread={threadId}
-                                        revision={revision}
-                                        focusedThreads={
-                                            currentMission?.id === row.id ? currentMission.threads : undefined
-                                        }
-                                        openMission={(id) => nav('mission/' + id)}
-                                        openThread={(id) => nav('thread/' + id)}
-                                    />
-                                ))}
+                            {missions.filter((row) => row.kind === kind).map(renderMission)}
                         </section>
                     ))}
+                    <section>
+                        <div className="flex items-center justify-between px-2 text-xs font-medium text-muted">
+                            <h2 className="text-xs font-medium">Missions</h2>
+                            <IconButton title="Create mission" onClick={() => newMission()}>
+                                <Plus />
+                            </IconButton>
+                        </div>
+                        {topics.map((topic) => {
+                            const rows = missionRows.filter((row) => row.topic === topic.slug);
+                            const expanded = !collapsed.includes(topic.slug);
+                            return (
+                                <div key={topic.slug}>
+                                    <div className="flex min-w-0 items-center">
+                                        <RowButton
+                                            compact
+                                            aria-expanded={expanded}
+                                            onClick={() =>
+                                                setCollapsed(
+                                                    expanded
+                                                        ? [...collapsed, topic.slug]
+                                                        : collapsed.filter((x) => x !== topic.slug),
+                                                )
+                                            }
+                                        >
+                                            {expanded ? <ChevronDown /> : <ChevronRight />}
+                                            <span className="inline-block size-2 shrink-0 rounded-[3px] bg-violet-mark" />
+                                            <span className="truncate">{topic.name}</span>
+                                            <code
+                                                className="max-w-16 truncate font-mono text-[10px] text-muted"
+                                                title={topic.slug.toUpperCase()}
+                                            >
+                                                ({topic.slug.toUpperCase()})
+                                            </code>
+                                            <small
+                                                className="ml-auto text-[11px] tabular-nums text-muted"
+                                                title="Missions"
+                                            >
+                                                {rows.length}
+                                            </small>
+                                        </RowButton>
+                                        <IconButton
+                                            title={'New mission in ' + topic.name}
+                                            onClick={() => newMission(topic.slug)}
+                                        >
+                                            <Plus />
+                                        </IconButton>
+                                    </div>
+                                    {expanded && <div className="ms-3">{rows.map(renderMission)}</div>}
+                                </div>
+                            );
+                        })}
+                        {missionRows.filter((row) => !row.topic).map(renderMission)}
+                    </section>
                 </div>
                 <button
                     className="profile -mx-3 mt-2 flex min-h-13 shrink-0 items-center gap-2.5 border-t border-line px-4 py-2.5 text-[13px] hover:bg-elevated"

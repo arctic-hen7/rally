@@ -51,11 +51,7 @@ export function Editor({
             if (form.fields.some((f) => f.type === 'markdown' && f.required && !send[f.key]?.trim()))
                 throw Error('Write the skill instructions before saving.');
             if (!(await confirmMembershipChange(form.op!, send))) return;
-            if (form.op === 'mission.bootstrap') {
-                const topic = await api('topic.create', { slug: send.slug, name: send.topicName });
-                send.topic = topic.slug;
-            }
-            const r = await api(form.op === 'mission.bootstrap' ? 'mission.create' : form.op!, send);
+            const r = await api(form.op!, send);
             changed();
 
             if (form.reveal && r[form.reveal]) setSecret(r[form.reveal]);

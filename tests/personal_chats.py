@@ -12,7 +12,7 @@ def contract(s, wait):
 
     def create(kind, token):
         return api("mission.create", {
-            "topic": "dev", "title": "Personal " + kind, "kind": kind, "agent": s.agent,
+            "title": "Personal " + kind, "kind": kind, "agent": s.agent,
         }, token)
 
     def run(rid):

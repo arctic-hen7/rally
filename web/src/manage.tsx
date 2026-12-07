@@ -30,7 +30,7 @@ export const roleFields = [
         ...required('effort', 'Reasoning effort'),
         suggestions: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
     },
-    required('instructions', 'Developer instructions', 'area'),
+    { key: 'instructions', label: 'Agent instructions', type: 'area' },
 ];
 export const routineFields = [
     required('name', 'Routine name'),
@@ -137,11 +137,13 @@ export function Manage({ page, data, edit, act, user, revision, refresh }: any) 
                         )}
                         <Button tone="primary" onClick={add}>
                             <Plus />
-                            {page === 'Agents'
-                                ? 'New agent'
-                                : page === 'Skills'
-                                  ? 'New skill'
-                                  : 'New routine'}
+                            <span className="[text-box:trim-both_cap_alphabetic]">
+                                {page === 'Agents'
+                                    ? 'New agent'
+                                    : page === 'Skills'
+                                      ? 'New skill'
+                                      : 'New routine'}
+                            </span>
                         </Button>
                     </Actions>
                 </PageHeader>
@@ -202,7 +204,7 @@ export function Manage({ page, data, edit, act, user, revision, refresh }: any) 
                                 <Section title="Reasoning effort">
                                     <code>{details.effort}</code>
                                 </Section>
-                                <Section title="Instructions">
+                                <Section title="Agent instructions">
                                     <Body text={details.instructions} />
                                 </Section>
                                 {(details.creator === user.id || user.owner || user.admin) && (

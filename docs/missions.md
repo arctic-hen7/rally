@@ -1,6 +1,6 @@
 # Working in missions
 
-A mission holds the branches and discussions for a discrete piece of work. For example, create a **Development** topic with slug `dev`, then a mission called **Explain failed payments at checkout**. Rally allocates its number and opens its main thread. You can begin discussing the problem before attaching a repository. The mission manifest lives in PostgreSQL.
+A mission holds the branches and discussions for a discrete piece of work. You can create a mission on its own or group it under a topic such as **Development**. Rally assigns a mission key and opens the main thread. Missions created under a topic use its key prefix, such as `dev-12`. You can begin discussing the problem before attaching a repository. The mission manifest lives in PostgreSQL.
 
 ## Conversations
 

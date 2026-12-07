@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS groups (id text PRIMARY KEY, name text UNIQUE NOT NUL
 CREATE TABLE IF NOT EXISTS group_members (group_id text REFERENCES groups, person text REFERENCES people, PRIMARY KEY(group_id,person));
 CREATE TABLE IF NOT EXISTS topics (slug text PRIMARY KEY, name text NOT NULL, seq integer NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS missions (
-    id text PRIMARY KEY, topic text NOT NULL REFERENCES topics, title text NOT NULL, description text NOT NULL DEFAULT '',
+    id text PRIMARY KEY, topic text REFERENCES topics, title text NOT NULL, description text NOT NULL DEFAULT '',
     created timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS mission_statuses (
@@ -106,6 +106,9 @@ END $$;
 ALTER TABLE missions ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'mission' CHECK(kind IN ('mission','workspace','bot')),
     ADD COLUMN IF NOT EXISTS private boolean NOT NULL DEFAULT false,
     ADD COLUMN IF NOT EXISTS agent text REFERENCES agents;
+CREATE SEQUENCE IF NOT EXISTS standalone_mission_seq;
+ALTER TABLE missions ALTER COLUMN topic DROP NOT NULL;
+UPDATE missions SET topic=NULL WHERE kind<>'mission' AND topic IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS canonical_bot ON missions(creator,agent) WHERE kind='bot';
 ALTER TABLE threads ADD COLUMN IF NOT EXISTS creator text REFERENCES people,
     ADD COLUMN IF NOT EXISTS ephemeral boolean NOT NULL DEFAULT false,

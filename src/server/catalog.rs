@@ -21,7 +21,6 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
         }
         "mission.create"|"mission.fork"=>{
             let from=if op=="mission.fork"{Some(mission(app,a,field(d,"mission")?).await?)}else{None};
-            let topic=if let Some(mid)=&from {mid.rsplit_once('-').unwrap().0}else{field(d,"topic")?};
             let title=field(d,"title")?;
             let kind = d["kind"].as_str().unwrap_or("mission");
             let private = kind == "bot" || d["private"].as_bool().unwrap_or(kind == "workspace");
@@ -30,6 +29,16 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
                 "workspace" | "bot" => Some(sqlx::query_scalar("SELECT id FROM agents WHERE (id=$1 OR name=$1) AND can_introduce($2,id)")
                     .bind(field(d,"agent")?).bind(&a.uid).fetch_optional(db).await?.ok_or_else(||anyhow::anyhow!("Unknown or inaccessible agent"))?),
                 _ => bail!("Choose mission, workspace or bot"),
+            };
+            let requested_topic=d["topic"].as_str().filter(|topic| !topic.trim().is_empty());
+            let topic=if kind!="mission" {
+                if requested_topic.is_some(){bail!("Only missions can have a topic");}
+                None
+            } else if let Some(mid)=&from {
+                sqlx::query_scalar::<_,Option<String>>("SELECT topic FROM missions WHERE id=$1")
+                    .bind(mid).fetch_one(db).await?
+            } else {
+                requested_topic.map(str::to_owned)
             };
             let repos=d["repos"].as_array();
             if d.get("repos").is_some() && repos.is_none(){bail!("Expected a repository list");}
@@ -40,8 +49,13 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
                 verified.push((r,cid));
             }
             let mut tx=db.begin().await?;
-            let n:i32=sqlx::query_scalar("UPDATE topics SET seq=seq+1 WHERE slug=$1 RETURNING seq").bind(topic).fetch_optional(&mut *tx).await?.ok_or_else(||anyhow::anyhow!("Unknown topic"))?;
-            let mid=format!("{topic}-{n}");
+            let mid=if let Some(topic)=&topic {
+                let n:i32=sqlx::query_scalar("UPDATE topics SET seq=seq+1 WHERE slug=$1 RETURNING seq").bind(topic).fetch_optional(&mut *tx).await?.ok_or_else(||anyhow::anyhow!("Unknown topic"))?;
+                format!("{topic}-{n}")
+            } else {
+                let n:i64=sqlx::query_scalar("SELECT nextval('standalone_mission_seq')").fetch_one(&mut *tx).await?;
+                format!("m_{n}")
+            };
             sqlx::query("INSERT INTO missions(id,topic,title,description,creator,kind,private,agent) VALUES($1,$2,$3,$4,$5,$6,$7,$8)").bind(&mid).bind(topic).bind(title).bind(opt(d,"description")).bind(&a.uid).bind(kind).bind(private).bind(&agent).execute(&mut *tx).await?;
             sqlx::query("INSERT INTO members VALUES($1,$2)").bind(&mid).bind(&a.uid).execute(&mut *tx).await?;
             let tid=id("th");
