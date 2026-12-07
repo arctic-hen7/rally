@@ -209,6 +209,20 @@ pub(super) async fn post_hosted(
             .await?;
         }
     }
+    // A model chosen for an agent before its first turn here starts its session
+    for aid in &agents {
+        let choice = &d["models"][aid.as_str()];
+        if let Some(model) = choice["model"].as_str() {
+            sqlx::query("INSERT INTO sessions(id,thread,agent,model,effort) VALUES($1,$2,$3,$4,$5) ON CONFLICT(thread,agent) DO NOTHING")
+                .bind(id("ss"))
+                .bind(tid)
+                .bind(aid)
+                .bind(model)
+                .bind(choice["effort"].as_str())
+                .execute(&mut **tx)
+                .await?;
+        }
+    }
     let implicit = agents.is_empty()
         && strings(&d["mentions"]).next().is_none()
         && a.run.is_none()

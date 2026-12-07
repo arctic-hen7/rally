@@ -109,11 +109,14 @@ test('addresses name what they show and earlier hash links still resolve', async
     expect(new URL(tab.url()).pathname).toBe('/inbox');
     await expect(page).toHaveURL('/bots/' + id);
 });
-test('the composer completes mentions from the keyboard and lets an approval settle', async ({ page }) => {
+test("the composer completes mentions, lets an approval settle and sets a joining agent's model", async ({
+    page,
+}) => {
     const created = await page.request.post('/api/mission.create', {
         data: { title: 'Completion ' + Date.now() },
     });
-    await page.goto('/missions/' + (await created.json()).id);
+    const { id, thread } = await created.json();
+    await page.goto('/missions/' + id);
     const message = page.getByRole('textbox', { name: 'Message', exact: true });
     await message.fill('Please ask @engi');
     await expect(page.getByRole('option', { name: /engineer/ })).toHaveAttribute('aria-selected', 'true');
@@ -127,7 +130,20 @@ test('the composer completes mentions from the keyboard and lets an approval set
     // Further typing keeps the approval while the same agents are addressed
     await message.pressSequentially('to review');
     await expect(approval).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Send message' })).toBeEnabled();
+    // The agent joining with this message can have its model chosen before it starts
+    await page.getByRole('button', { name: 'Model picker' }).click();
+    await expect(page.getByText('engineer joins with this model when you send your message.')).toBeVisible();
+    const effort = page.getByRole('slider', { name: 'Reasoning effort' });
+    await effort.fill('0');
+    await expect(effort).toHaveAttribute('aria-valuetext', 'low');
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Send message' }).click();
+    await expect
+        .poll(async () => {
+            const shown = await page.request.post('/api/thread.show', { data: { thread } });
+            return (await shown.json()).participants.find((p: any) => p.name === 'engineer')?.effort;
+        })
+        .toBe('low');
 });
 test('a repository takes its Git connection and checkout directory from its remote', async ({ page }) => {
     const forge = 'forge-' + Date.now();

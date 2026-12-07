@@ -26,7 +26,7 @@ The fork menu offers a persistent fork or an ephemeral side chat. Each starts wi
 | Mixed idle and working targets | Start the idle agents and steer the working agents. Queue changes how busy targets receive the message | Start idle targets and queue busy targets |
 | Several participants, no agent addressed | Post to the thread | Post to the thread |
 
-The model picker chooses an agent, model and reasoning effort from the harness's model list, or a custom model. A single agent in the conversation or a single addressed agent is preselected. A choice takes effect as soon as you make it. Changes apply to future turns for that agent in this conversation. Errors appear in the transcript and a follow-up message can use another model.
+The model picker chooses an agent, model and reasoning effort from the harness's model list, or a custom model. A single agent in the conversation or a single addressed agent is preselected. A choice takes effect as soon as you make it. Changes apply to future turns for that agent in this conversation. An agent you mention for the first time also appears in the picker, and its choice takes effect when you send the message that brings it in. Errors appear in the transcript and a follow-up message can use another model.
 
 ## Bringing context across missions
 

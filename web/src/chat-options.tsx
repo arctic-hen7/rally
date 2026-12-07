@@ -8,20 +8,26 @@ import { Actions, Button, CheckLabel, FieldLabel, IconButton, Select } from './c
 import { FieldError, Notice, Section } from './components/layout';
 
 type Agent = { id: string; name: string; model: string; effort: string };
+export type ModelChoice = { model: string; effort: string };
 type Resource = { id: string; title: string; kind?: string };
 
-// Chooses the model and effort an agent uses for future turns in this conversation
+// Chooses the model and effort an agent uses for future turns in this conversation.
+// Agents not yet here are `held`: their choice travels with the message that brings them in.
 export function ModelPicker({
     thread,
     agents,
     mentioned,
     models,
+    held = [],
+    hold,
     changed,
 }: {
     thread: string;
     agents: Agent[];
     mentioned: string[];
     models: Model[];
+    held?: string[];
+    hold?: (agent: string, choice: ModelChoice) => void;
     changed: () => void;
 }) {
     const matched = agents.filter((a) => mentioned.includes(a.id));
@@ -33,8 +39,10 @@ export function ModelPicker({
     if (!listed) return null;
     // Show a choice immediately rather than waiting for the conversation to refresh
     const agent = chosen?.id === listed.id ? chosen : listed;
+    const joining = held.includes(agent.id);
     async function save(model: string, effort: string) {
         setChosen({ ...agent, model, effort });
+        if (joining) return hold?.(agent.id, { model, effort });
         try {
             await api('thread.model', { thread, agent: agent.id, model, effort });
             setError('');
@@ -73,6 +81,11 @@ export function ModelPicker({
                                 </Button>
                             ))}
                         </div>
+                    )}
+                    {joining && (
+                        <small className="px-1.5">
+                            {agent.name} joins with this model when you send your message.
+                        </small>
                     )}
                     <ModelSelect
                         key={agent.id}

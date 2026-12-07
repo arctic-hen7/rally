@@ -1,6 +1,6 @@
 import { Timeline, ChatComposer } from './chat';
 import { gitRequestHelp, TransportLabel } from './git-routing';
-import { AccessRequest, ModelPicker } from './chat-options';
+import { AccessRequest, ModelPicker, type ModelChoice } from './chat-options';
 import { MissionDetails } from './mission-details';
 import { useEffect, useRef, useState } from 'react';
 import { Menu } from './components/menu';
@@ -58,6 +58,7 @@ export function Mission({
         [refs, setRefs] = useState<any[]>([]),
         [approved, setApproved] = useState(''),
         [settled, setSettled] = useState(''),
+        [held, setHeld] = useState<Record<string, ModelChoice>>({}),
         [error, setError] = useState(''),
         [busy, setBusy] = useState(false);
     const [members, setMembers] = useState<any[]>([]);
@@ -76,6 +77,7 @@ export function Mission({
         setPicked([]);
         setRefs([]);
         setApproved('');
+        setHeld({});
         setError('');
         setSide('');
         setSides([]);
@@ -129,6 +131,10 @@ export function Mission({
         ).values(),
     );
     const links = refs.filter((x) => body.includes(x.display));
+    // Agents this message brings into the conversation, with any model chosen for them
+    const joining = addressed
+        .filter((x: any) => x.kind === 'agent' && !sessionAgents.some((p: any) => p.id === x.id))
+        .map((x: any) => ({ ...x, ...held[x.id] }));
     const active = t.runs.filter((r: any) => live.includes(r.status));
     const observed = useRef('');
     useEffect(() => {
@@ -213,6 +219,7 @@ export function Mission({
                 body,
                 mentions: addressed.map((x: any) => x.id),
                 refs: links.map((x) => x.display),
+                models: Object.fromEntries(joining.filter((x) => held[x.id]).map((x) => [x.id, held[x.id]])),
                 confirm,
                 share: confirm && m.private,
                 steer: steering,
@@ -222,6 +229,7 @@ export function Mission({
             setPicked([]);
             setRefs([]);
             setApproved('');
+            setHeld({});
             if (!chat && r.runs?.length && desktop()) {
                 setRun(r.runs[0]);
                 setDetails(false);
@@ -652,8 +660,12 @@ export function Mission({
                                             key={tid}
                                             thread={tid}
                                             models={all.models}
-                                            agents={sessionAgents}
+                                            agents={[...sessionAgents, ...joining]}
                                             mentioned={addressed.map((p) => p.id)}
+                                            held={joining.map((x) => x.id)}
+                                            hold={(agent, choice) =>
+                                                setHeld((c) => ({ ...c, [agent]: choice }))
+                                            }
                                             changed={refresh}
                                         />
                                         {!!sides.length && (
