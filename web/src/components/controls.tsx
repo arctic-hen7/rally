@@ -40,21 +40,28 @@ export function IconButton({
     );
 }
 
+function rowClasses(compact: boolean) {
+    const size = compact
+        ? 'min-h-7 gap-2 px-2 py-1 text-[13px] [&>svg]:size-3.5'
+        : 'min-h-8 gap-2.5 px-2.5 py-1.5 text-[13px] [&>svg]:size-4';
+    return `flex w-full min-w-0 items-center rounded-control text-left text-secondary transition-colors hover:bg-hover/70 hover:text-ink active:bg-hover [&[aria-current]]:bg-selection [&[aria-current]]:text-ink aria-expanded:text-ink pointer-coarse:min-h-11 motion-reduce:transition-none [&>svg]:shrink-0 [&>svg]:text-muted [&[aria-current]>svg]:text-accent ${size}`;
+}
+
 export function RowButton({
     compact = false,
     className = '',
     ...props
 }: ComponentProps<'button'> & { compact?: boolean }) {
-    const size = compact
-        ? 'min-h-7 gap-2 px-2 py-1 text-[13px] [&>svg]:size-3.5'
-        : 'min-h-8 gap-2.5 px-2.5 py-1.5 text-[13px] [&>svg]:size-4';
-    return (
-        <button
-            type="button"
-            className={`flex w-full min-w-0 items-center rounded-control text-left text-secondary transition-colors hover:bg-hover/70 hover:text-ink active:bg-hover [&[aria-current]]:bg-selection [&[aria-current]]:text-ink aria-expanded:text-ink pointer-coarse:min-h-11 motion-reduce:transition-none [&>svg]:shrink-0 [&>svg]:text-muted [&[aria-current]>svg]:text-accent ${size} ${className}`}
-            {...props}
-        />
-    );
+    return <button type="button" className={`${rowClasses(compact)} ${className}`} {...props} />;
+}
+
+// A row that goes somewhere: a real link, so it can be opened in a new tab
+export function RowLink({
+    compact = false,
+    className = '',
+    ...props
+}: ComponentProps<'a'> & { href: string; compact?: boolean }) {
+    return <a className={`${rowClasses(compact)} ${className}`} {...props} />;
 }
 
 const fieldControl =

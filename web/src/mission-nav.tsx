@@ -1,4 +1,4 @@
-import { RowButton } from './components/controls';
+import { RowLink } from './components/controls';
 import { useEffect, useState, type ReactNode } from 'react';
 import { ChevronRight, MessageSquare, Terminal } from 'lucide-react';
 import { api } from './api';
@@ -14,8 +14,8 @@ export function MissionNav({
     thread,
     revision,
     focusedThreads,
-    openMission,
-    openThread,
+    href,
+    threadHref,
 }: {
     mission: { id: string; title: string; kind?: string };
     icon: ReactNode;
@@ -23,8 +23,8 @@ export function MissionNav({
     thread?: string;
     revision: number;
     focusedThreads?: ThreadSummary[];
-    openMission: () => void;
-    openThread: (thread: ThreadSummary) => void;
+    href: string;
+    threadHref: (thread: ThreadSummary) => string;
 }) {
     const workspace = kindOf(mission) === 'workspace';
     const [expanded, setExpanded] = useState(false);
@@ -55,16 +55,16 @@ export function MissionNav({
     const hosted = threads.filter((t) => t.kind !== 'external');
     const external = threads.filter((t) => t.kind === 'external');
     const row = (t: ThreadSummary) => (
-        <RowButton
+        <RowLink
             key={t.id}
             compact
             aria-current={active && thread === t.id ? 'page' : undefined}
-            onClick={() => openThread(t)}
+            href={threadHref(t)}
             title={t.title}
         >
             {t.kind === 'external' ? <Terminal /> : <MessageSquare />}
             <span className="truncate">{t.title}</span>
-        </RowButton>
+        </RowLink>
     );
     return (
         <div className="mission-tree">
@@ -72,18 +72,18 @@ export function MissionNav({
                 data-active={active && !(expanded && threads.some((t) => t.id === thread))}
                 className="group flex min-w-0 items-center rounded-control text-secondary hover:bg-hover/70 hover:text-ink data-[active=true]:bg-selection data-[active=true]:text-ink"
             >
-                <button
+                <a
                     className="flex min-h-8 min-w-0 flex-1 items-center gap-2.5 rounded-control ps-2.5 text-start text-[13px] pointer-coarse:min-h-11"
                     title={mission.title}
                     aria-current={active ? 'page' : undefined}
                     aria-label={mission.title}
-                    onClick={openMission}
+                    href={href}
                 >
                     <span className="grid size-4 shrink-0 place-items-center text-muted [&>svg]:size-4">
                         {icon}
                     </span>
                     <span className="truncate">{mission.title}</span>
-                </button>
+                </a>
                 <button
                     className="me-0.5 grid size-7 shrink-0 place-items-center rounded-md text-muted opacity-0 group-hover:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100 aria-expanded:opacity-100 pointer-coarse:size-11 pointer-coarse:opacity-100 [&>svg]:size-3.5 [&>svg]:transition-transform aria-expanded:[&>svg]:rotate-90 motion-reduce:[&>svg]:transition-none"
                     aria-expanded={expanded}

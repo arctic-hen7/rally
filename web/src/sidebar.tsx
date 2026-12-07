@@ -11,7 +11,7 @@ import {
     SquarePen,
     Webhook,
 } from 'lucide-react';
-import { IconButton, RowButton } from './components/controls';
+import { IconButton, RowButton, RowLink } from './components/controls';
 import { Avatar, Brand, StatusDot } from './components/identity';
 import { MissionNav, type ThreadSummary } from './mission-nav';
 import { kindOf, type Kind, type Place } from './place';
@@ -37,23 +37,22 @@ type SidebarProps = {
     userName: string;
     unread: number;
     open: boolean;
-    nav: (address: string) => void;
     newMission: (topic?: string, kind?: Kind) => void;
     search: () => void;
     close: () => void;
 };
 
-// A section of places; `open` makes its heading lead to the full catalogue
+// A section of places; `href` makes its heading lead to the full catalogue
 function Group({
     title,
     add,
-    open,
+    href,
     current,
     children,
 }: {
     title: string;
     add: () => void;
-    open?: () => void;
+    href?: string;
     current?: boolean;
     children: ReactNode;
 }) {
@@ -61,15 +60,15 @@ function Group({
         <section className="group/section">
             <header className="flex h-7 items-center justify-between ps-2.5 pe-0.5 pointer-coarse:h-11">
                 <h2 className="text-xs font-medium text-muted">
-                    {open ? (
-                        <button
+                    {href ? (
+                        <a
                             className="-mx-1.5 rounded-md px-1.5 py-0.5 hover:bg-hover hover:text-ink aria-[current]:bg-selection aria-[current]:text-ink"
                             title={'All ' + title.toLowerCase()}
                             aria-current={current ? 'page' : undefined}
-                            onClick={open}
+                            href={href}
                         >
                             {title}
-                        </button>
+                        </a>
                     ) : (
                         title
                     )}
@@ -99,7 +98,6 @@ export function Sidebar({
     userName,
     unread,
     open,
-    nav,
     newMission,
     search,
     close,
@@ -121,8 +119,8 @@ export function Sidebar({
             thread={threadId}
             revision={revision}
             focusedThreads={currentMission?.id === row.id ? currentMission.threads : undefined}
-            openMission={() => nav(placePath(row))}
-            openThread={(thread) => nav(threadPath(row, thread))}
+            href={placePath(row)}
+            threadHref={(thread) => threadPath(row, thread)}
         />
     );
     const mission = (row: Mission) =>
@@ -150,13 +148,13 @@ export function Sidebar({
                 className="safe-top fixed inset-y-0 left-0 z-40 flex min-h-0 w-72 max-w-[85vw] shrink-0 flex-col border-r border-line bg-sidebar px-2 pb-[env(safe-area-inset-bottom)] ps-[max(.5rem,env(safe-area-inset-left))] max-workspace:invisible max-workspace:-translate-x-full max-workspace:transition-[translate,visibility] max-workspace:data-[open=true]:visible max-workspace:data-[open=true]:translate-x-0 [@media(max-height:480px)]:overflow-y-auto workspace:static workspace:w-[clamp(14rem,18vw,16.5rem)] motion-reduce:transition-none"
             >
                 <div className="flex h-13 shrink-0 items-center justify-between ps-2">
-                    <button
+                    <a
                         className="inline-flex items-center gap-2 rounded-control text-[15px] font-semibold tracking-tight [&>img]:size-6 [&>img]:rounded-md"
-                        onClick={() => nav(pagePath('Missions'))}
+                        href={pagePath('Missions')}
                     >
                         <Brand />
                         Rally
-                    </button>
+                    </a>
                     <IconButton title="New mission" onClick={() => newMission()}>
                         <SquarePen />
                     </IconButton>
@@ -172,10 +170,10 @@ export function Sidebar({
                 </button>
                 <nav className="grid grid-cols-[minmax(0,1fr)] gap-px" aria-label="Workspace">
                     {navigation.map(([name, Icon]) => (
-                        <RowButton
+                        <RowLink
                             key={name}
                             aria-current={page === name ? 'page' : undefined}
-                            onClick={() => nav(pagePath(name))}
+                            href={pagePath(name)}
                         >
                             <Icon />
                             {name}
@@ -184,7 +182,7 @@ export function Sidebar({
                                     {unread}
                                 </span>
                             )}
-                        </RowButton>
+                        </RowLink>
                     ))}
                 </nav>
                 <div
@@ -193,15 +191,15 @@ export function Sidebar({
                 >
                     <Group title="Bot chats" add={() => newMission(undefined, 'bot')}>
                         {bots.map((row) => (
-                            <RowButton
+                            <RowLink
                                 key={row.id}
                                 title={row.title}
                                 aria-current={current(row) ? 'page' : undefined}
-                                onClick={() => nav(placePath(row))}
+                                href={placePath(row)}
                             >
                                 <Avatar small agent name={row.title} />
                                 <span className="truncate">{row.title}</span>
-                            </RowButton>
+                            </RowLink>
                         ))}
                         {!bots.length && empty('Start a bot chat', 'bot')}
                     </Group>
@@ -212,7 +210,7 @@ export function Sidebar({
                     <Group
                         title="Missions"
                         add={() => newMission()}
-                        open={() => nav(pagePath('Missions'))}
+                        href={pagePath('Missions')}
                         current={page === 'Missions'}
                     >
                         {topics.map((topic) => {
@@ -262,15 +260,15 @@ export function Sidebar({
                         {!of('mission').length && empty('Create a mission', 'mission')}
                     </Group>
                 </div>
-                <button
+                <a
                     className="profile -mx-2 flex min-h-13 shrink-0 items-center gap-2.5 border-t border-line px-4 py-2.5 text-[13px] hover:bg-elevated"
                     aria-current={page === 'Settings' ? 'page' : undefined}
-                    onClick={() => nav(pagePath('Settings'))}
+                    href={pagePath('Settings')}
                 >
                     <Avatar small name={userName} />
                     <b className="truncate font-medium">{userName}</b>
                     <Settings className="ml-auto size-4 text-muted" />
-                </button>
+                </a>
             </aside>
         </>
     );

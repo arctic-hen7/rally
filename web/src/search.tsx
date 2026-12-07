@@ -1,20 +1,18 @@
 import { useEffect, useState } from 'react';
 import { Flag, MessageSquare, Search } from 'lucide-react';
 import { api } from './api';
-import { RowButton, Select } from './components/controls';
+import { RowLink, Select } from './components/controls';
 import { Modal } from './components/dialog';
 import { placeKey, type Place } from './place';
 import { anyThreadPath, placePath, withFocus } from './route';
 
 export function SearchDialog({
     places,
-    nav,
     close,
     fail,
     onDialog,
 }: {
     places: Place[];
-    nav: (address: string) => void;
     close: () => void;
     fail: (message: string) => void;
     onDialog?: (node: HTMLDialogElement | null) => void;
@@ -47,10 +45,6 @@ export function SearchDialog({
             clearTimeout(timer);
         };
     }, [q, scope]);
-    const open = (address: string) => {
-        close();
-        nav(address);
-    };
     const matches = q.trim()
         ? places.filter(
               (p) =>
@@ -89,23 +83,25 @@ export function SearchDialog({
                 aria-busy={!!q.trim() && searching}
             >
                 {matches.map((p) => (
-                    <RowButton
+                    <RowLink
                         className="items-start! [&>div]:grid [&>div]:min-w-0"
                         key={p.id}
-                        onClick={() => open(placePath(p))}
+                        href={placePath(p)}
+                        onClick={close}
                     >
                         <Flag />
                         <div>
                             <b>{p.title}</b>
                             <small>{placeKey(p.id)}</small>
                         </div>
-                    </RowButton>
+                    </RowLink>
                 ))}
                 {hits.map((h) => (
-                    <RowButton
+                    <RowLink
                         className="items-start! [&>div]:grid [&>div]:min-w-0 [&_span]:line-clamp-2"
                         key={h.id}
-                        onClick={() => open(withFocus(anyThreadPath(h.thread), { message: h.id }))}
+                        href={withFocus(anyThreadPath(h.thread), { message: h.id })}
+                        onClick={close}
                     >
                         <MessageSquare />
                         <div>
@@ -114,7 +110,7 @@ export function SearchDialog({
                             </small>
                             <span>{h.body}</span>
                         </div>
-                    </RowButton>
+                    </RowLink>
                 ))}
                 {q.trim() && searching && <p role="status">Searching…</p>}
                 {q && !hits.length && !searching && <p>No matching messages.</p>}

@@ -96,6 +96,48 @@ test('addresses name what they show and earlier hash links still resolve', async
     await expect(page).toHaveURL('/agents');
     await page.goBack();
     await expect(page).toHaveURL('/bots/' + id);
+    // Places are links, so they open in a new tab like any other
+    await expect(page.locator('aside a[aria-current="page"]')).toHaveAttribute('href', '/bots/' + id);
+    const [tab] = await Promise.all([
+        page.context().waitForEvent('page'),
+        page
+            .getByRole('navigation')
+            .getByRole('link', { name: 'Inbox' })
+            .click({ modifiers: ['ControlOrMeta'] }),
+    ]);
+    await tab.waitForLoadState();
+    expect(new URL(tab.url()).pathname).toBe('/inbox');
+    await expect(page).toHaveURL('/bots/' + id);
+});
+test('a repository takes its Git connection and checkout directory from its remote', async ({ page }) => {
+    const host = 'https://forge-' + Date.now() + '.rally.test';
+    const connection = await page.request.post('/api/connection.create', {
+        data: { name: 'Forge', host, username: 'alice', token: 'fixture-token' },
+    });
+    const { id } = await connection.json();
+    await page.goto('/missions');
+    await page.getByRole('button', { name: 'New mission', exact: true }).first().click();
+    await page.getByRole('button', { name: 'Add repository' }).click();
+    await page.getByLabel('Git remote').fill(host + '/team/scripts.git');
+    await expect(page.getByLabel('Git connection')).toHaveValue(id);
+    await expect(page.getByLabel('Checkout directory')).toHaveValue('scripts');
+    // Anonymous access stays chosen once picked
+    await page.getByLabel('Git connection').selectOption('anonymous');
+    await expect(page.getByLabel('Git connection')).toHaveValue('anonymous');
+    // A second checkout of the same name clashes until one is renamed, whether inferred or typed
+    await page.getByRole('button', { name: 'Add repository' }).click();
+    const second = page.getByLabel('Checkout directory').nth(1);
+    await page.getByLabel('Git remote').nth(1).fill('https://elsewhere.rally.test/fork/scripts');
+    await expect(second).toHaveValue('scripts');
+    await expect(page.getByText('Another repository here already uses this directory.')).toHaveCount(2);
+    await second.fill('tools');
+    await expect(page.getByText('Another repository here already uses this directory.')).toHaveCount(0);
+    await page.getByLabel('Checkout directory').first().fill('tools');
+    await expect(page.getByText('Another repository here already uses this directory.')).toHaveCount(2);
+    expect(await second.evaluate((e: HTMLInputElement) => e.validity.customError)).toBe(true);
+    // A renamed directory no longer follows its remote
+    await page.getByLabel('Git remote').nth(1).fill('https://elsewhere.rally.test/fork/other.git');
+    await expect(second).toHaveValue('tools');
 });
 test('mobile navigation, mission shell and PWA manifest', async ({ page }, info) => {
     await page.setViewportSize({ width: 390, height: 844 });
@@ -105,7 +147,7 @@ test('mobile navigation, mission shell and PWA manifest', async ({ page }, info)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: info.outputPath('mission-mobile.png') });
     await page.getByRole('button', { name: 'Open navigation' }).click();
-    await page.getByRole('navigation').getByRole('button', { name: 'Agents', exact: true }).click();
+    await page.getByRole('navigation').getByRole('link', { name: 'Agents', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Agents', exact: true })).toBeVisible();
     expect((await (await page.request.get('/manifest.webmanifest')).json()).display).toBe('standalone');
 });
@@ -236,7 +278,7 @@ test('installed service worker displays a background agent notification', async 
 });
 
 test('skill authoring page supports browser back, Markdown preview and editing', async ({ page }, info) => {
-    await page.getByRole('navigation').getByRole('button', { name: 'Skills' }).click();
+    await page.getByRole('navigation').getByRole('link', { name: 'Skills' }).click();
     await page.getByRole('button', { name: 'New skill', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'New skill' })).toBeVisible();
     await page.goBack();
@@ -292,16 +334,16 @@ test('sidebar thread navigation, status changes and full-height footer hover', a
         'aria-description',
         'Default thread',
     );
-    const tree = page.locator('.mission-tree').filter({ has: page.locator('button[aria-current="page"]') });
+    const tree = page.locator('.mission-tree').filter({ has: page.locator('a[aria-current="page"]') });
     await tree.getByRole('button', { name: 'Show conversations in ' + title }).click();
-    await tree.getByRole('button', { name: 'Sidebar test thread', exact: true }).click();
+    await tree.getByRole('link', { name: 'Sidebar test thread', exact: true }).click();
     await expect(page.locator('.thread-bar .tab.active')).toHaveText('Sidebar test thread');
     await tree.locator('summary').filter({ hasText: 'External sessions' }).click();
-    await tree.getByRole('button', { name: 'Local review', exact: true }).click();
+    await tree.getByRole('link', { name: 'Local review', exact: true }).click();
     await expect(page.locator('.timeline')).toContainText('Context from the local checkout.');
     await page.getByLabel('Mission status').selectOption('in-progress');
     await expect(page.getByLabel('Mission status')).toHaveValue('in-progress');
-    const profile = page.locator('button.profile');
+    const profile = page.locator('a.profile');
     await profile.hover();
     const bottom = await profile.evaluate((e) => ({
         row: e.getBoundingClientRect().bottom,
@@ -311,7 +353,7 @@ test('sidebar thread navigation, status changes and full-height footer hover', a
 });
 
 test('workspace settings save a status color and the new agent page supplies its model', async ({ page }) => {
-    await page.getByRole('navigation').getByRole('button', { name: 'Agents' }).click();
+    await page.getByRole('navigation').getByRole('link', { name: 'Agents' }).click();
     await page.getByRole('button', { name: 'New agent', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Model', exact: true })).toContainText('GPT-6.2-Sol');
     const effort = page.getByRole('slider', { name: 'Reasoning effort' });
@@ -327,7 +369,7 @@ test('workspace settings save a status color and the new agent page supplies its
     await effort.fill(String(levels.indexOf('ultra')));
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(page.locator('.side-pane').getByText('ultra', { exact: true })).toBeVisible();
-    await page.locator('button.profile').click();
+    await page.locator('a.profile').click();
     await page.getByRole('button', { name: 'New status' }).click();
     await page.getByLabel('Status name').fill('Ready to publish');
     await page.getByText('Rose', { exact: true }).click();
@@ -339,7 +381,7 @@ test('workspace settings save a status color and the new agent page supplies its
 });
 
 test('webhook senders and the multi-trigger routine editor', async ({ page }, info) => {
-    await page.getByRole('navigation').getByRole('button', { name: 'Routines' }).click();
+    await page.getByRole('navigation').getByRole('link', { name: 'Routines' }).click();
     await page.getByRole('button', { name: 'New webhook', exact: true }).click();
     await page.getByLabel('Webhook name').fill('Pull request updates');
     await page.getByRole('button', { name: 'Create webhook', exact: true }).click();
@@ -368,7 +410,7 @@ test('webhook senders and the multi-trigger routine editor', async ({ page }, in
 });
 
 test('private skills, credential overrides and organisation model settings', async ({ page }) => {
-    await page.getByRole('navigation').getByRole('button', { name: 'Skills' }).click();
+    await page.getByRole('navigation').getByRole('link', { name: 'Skills' }).click();
     await page.getByRole('button', { name: 'New skill', exact: true }).click();
     await page.getByLabel('Skill name').fill('design-library');
     await page.getByLabel('Description', { exact: true }).fill('Shared design work');
@@ -403,7 +445,7 @@ test('private skills, credential overrides and organisation model settings', asy
     await expect(page.locator('.secret-row').filter({ hasText: 'DESIGN_LIBRARY' })).toContainText(
         'Overrides design-library',
     );
-    await page.locator('button.profile').click();
+    await page.locator('a.profile').click();
     await page.getByLabel('Small model').fill('test-summary');
     await page.getByRole('button', { name: 'Save settings' }).click();
     await expect(page.getByRole('status')).toContainText('Saved');

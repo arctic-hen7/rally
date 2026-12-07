@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { Bot, ChevronRight, GitBranch, Library, MessageCircle, Play, Plus, Webhook, X } from 'lucide-react';
 import { api } from './api';
 import { choice, options, required } from './forms';
-import { IconButton, Actions, Button, RowButton } from './components/controls';
+import { IconButton, Actions, Button, RowButton, buttonClasses } from './components/controls';
 import {
     FieldError,
     Collection,
@@ -23,20 +23,21 @@ import { placePath } from './route';
 import { effortAfter, type Model } from './models';
 
 // Agents are most often used by talking to them, so link straight to that
-function BotChatLink({ agent, data, edit, nav }: any) {
+function BotChatLink({ agent, data, edit }: any) {
     const bot = botFor(data, agent.id);
-    return (
+    return bot ? (
+        <a className={`${buttonClasses('primary')} justify-self-start`} href={placePath(bot)}>
+            <MessageCircle />
+            Open bot chat
+        </a>
+    ) : (
         <Button
             tone="primary"
             className="justify-self-start"
-            onClick={() =>
-                bot
-                    ? nav(placePath(bot))
-                    : edit(newPlaceForm('bot', data, { agent: agent.id, title: agent.name }))
-            }
+            onClick={() => edit(newPlaceForm('bot', data, { agent: agent.id, title: agent.name }))}
         >
             <MessageCircle />
-            {bot ? 'Open bot chat' : 'Start a bot chat'}
+            Start a bot chat
         </Button>
     );
 }
@@ -58,7 +59,7 @@ export const routineFields = [
     { key: 'triggers', label: 'Triggers', type: 'triggers' },
     { key: 'repos', label: 'Workspace repositories', type: 'repositories' },
 ];
-export function Manage({ page, data, edit, act, user, revision, refresh, nav }: any) {
+export function Manage({ page, data, edit, act, user, revision, refresh }: any) {
     const [selected, setSelected] = useState(''),
         [details, setDetails] = useState<any>(null),
         [error, setError] = useState('');
@@ -243,7 +244,7 @@ export function Manage({ page, data, edit, act, user, revision, refresh, nav }: 
                                             <dd>{details.effort}</dd>
                                         </dl>
                                         {data.agents.find((a: any) => a.id === selected)?.introduce && (
-                                            <BotChatLink agent={details} data={data} edit={edit} nav={nav} />
+                                            <BotChatLink agent={details} data={data} edit={edit} />
                                         )}
                                     </Section>
                                     <Section title="Agent instructions">

@@ -26,7 +26,7 @@ import {
 import { api } from './api';
 import { choice, required } from './forms';
 import { Avatar, StatusDot } from './components/identity';
-import { IconButton, Button, RowButton } from './components/controls';
+import { IconButton, Button, RowButton, RowLink } from './components/controls';
 import { Crumb, FieldError, Notice, Panel, PanelHeader, TopBar } from './components/layout';
 import { When } from './components/time';
 import { Working } from './work';
@@ -347,7 +347,7 @@ export function Mission({
     const title =
         kind === 'bot' ? (
             <>
-                {t.thread.kind !== 'main' && <Crumb onClick={() => nav(placePath(m))}>{m.title}</Crumb>}
+                {t.thread.kind !== 'main' && <Crumb href={placePath(m)}>{m.title}</Crumb>}
                 <Avatar small agent name={m.title} />
                 <h1>{t.thread.kind === 'main' ? m.title : t.thread.title}</h1>
                 {agentName && t.thread.kind === 'main' && (
@@ -364,17 +364,11 @@ export function Mission({
                     >
                         {(close) =>
                             conversations.map((x: any) => (
-                                <RowButton
-                                    key={x.id}
-                                    onClick={() => {
-                                        close();
-                                        openThread(x);
-                                    }}
-                                >
+                                <RowLink key={x.id} href={threadPath(m, x)} onClick={close}>
                                     {x.kind === 'main' ? <Star /> : <GitFork />}
                                     <span className="truncate">{x.kind === 'main' ? m.title : x.title}</span>
                                     {x.id === tid && <Check className="ms-auto text-accent!" />}
-                                </RowButton>
+                                </RowLink>
                             ))
                         }
                     </Menu>
@@ -388,13 +382,13 @@ export function Mission({
                 </>
             ) : (
                 <>
-                    <Crumb onClick={() => nav(placePath(m))}>{m.title}</Crumb>
+                    <Crumb href={placePath(m)}>{m.title}</Crumb>
                     <h1>{t.thread.title}</h1>
                 </>
             )
         ) : (
             <>
-                <Crumb onClick={() => nav(pagePath('Missions'))}>Missions</Crumb>
+                <Crumb href={pagePath('Missions')}>Missions</Crumb>
                 {m.topic && <Crumb>{all.topics.find((x: any) => x.slug === m.topic)?.name ?? m.topic}</Crumb>}
                 <code className="shrink-0 text-xs text-secondary">{placeKey(m.id)}</code>
             </>
@@ -526,13 +520,7 @@ export function Mission({
                                         {conversations
                                             .filter((x: any) => ['main', 'hosted'].includes(x.kind))
                                             .map((x: any) => (
-                                                <RowButton
-                                                    key={x.id}
-                                                    onClick={() => {
-                                                        close();
-                                                        openThread(x);
-                                                    }}
-                                                >
+                                                <RowLink key={x.id} href={threadPath(m, x)} onClick={close}>
                                                     <MessageSquare />
                                                     <span className="truncate">{x.title}</span>
                                                     {x.kind === 'main' && (
@@ -543,7 +531,7 @@ export function Mission({
                                                     {x.id === tid && (
                                                         <Check className="ms-auto text-accent!" />
                                                     )}
-                                                </RowButton>
+                                                </RowLink>
                                             ))}
                                         <hr className="my-1 border-line" />
                                         <RowButton
@@ -572,7 +560,7 @@ export function Mission({
                                     </>
                                 )}
                             </Menu>
-                            <ExternalSessions sessions={ext} open={openThread} />
+                            <ExternalSessions sessions={ext} href={(x) => threadPath(m, x)} />
                         </nav>
                     </div>
                 )}
@@ -589,7 +577,7 @@ export function Mission({
                             </header>
                             <div className="grid gap-px">
                                 {conversations.map((x: any) => (
-                                    <RowButton key={x.id} className="py-2.5" onClick={() => openThread(x)}>
+                                    <RowLink key={x.id} className="py-2.5" href={threadPath(m, x)}>
                                         {x.kind === 'external' ? <Terminal /> : <MessageSquare />}
                                         <span className="truncate text-sm text-ink">{x.title}</span>
                                         {x.creator && x.creator !== me.id && (
@@ -598,7 +586,7 @@ export function Mission({
                                             </small>
                                         )}
                                         <When className="ms-auto" date={x.created} />
-                                    </RowButton>
+                                    </RowLink>
                                 ))}
                             </div>
                             {shareNotice}
@@ -857,7 +845,7 @@ export function Mission({
     );
 }
 
-function ExternalSessions({ sessions, open }: { sessions: any[]; open: (thread: any) => void }) {
+function ExternalSessions({ sessions, href }: { sessions: any[]; href: (thread: any) => string }) {
     const [all, setAll] = useState(false);
     return (
         <Menu
@@ -884,16 +872,10 @@ function ExternalSessions({ sessions, open }: { sessions: any[]; open: (thread: 
                         </p>
                     )}
                     {sessions.slice(0, all ? undefined : 5).map((x: any) => (
-                        <RowButton
-                            key={x.id}
-                            onClick={() => {
-                                close();
-                                open(x);
-                            }}
-                        >
+                        <RowLink key={x.id} href={href(x)} onClick={close}>
                             <Terminal />
                             <span className="truncate">{x.title}</span>
-                        </RowButton>
+                        </RowLink>
                     ))}
                     {sessions.length > 5 && (
                         <RowButton onClick={() => setAll(!all)}>{all ? 'Show recent' : 'See all'}</RowButton>

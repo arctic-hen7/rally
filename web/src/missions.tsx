@@ -6,17 +6,16 @@ import { Actions, Button, FieldLabel, IconButton, Input } from './components/con
 import { StatusDot } from './components/identity';
 import { Collection, EmptyState, FieldError, Page, TopBar } from './components/layout';
 import { kindOf, placeKey } from './place';
+import { placePath } from './route';
 
 type Mission = { id: string; title: string; topic: string | null; status: string; private?: boolean };
 
 export function MissionsPage({
     all,
-    open,
     newMission,
     refresh,
 }: {
     all: any;
-    open: (id: string) => void;
     newMission: (topic?: string) => void;
     refresh: () => void;
 }) {
@@ -32,10 +31,10 @@ export function MissionsPage({
     const row = (m: Mission) => {
         const status = all.statuses.find((s: any) => s.id === m.status);
         return (
-            <button
+            <a
                 className="grid w-full grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 gap-y-1 px-4 py-3 text-left outline-offset-[-3px] hover:bg-hover/40 [&>svg]:size-4 [&>svg]:text-muted"
                 key={m.id}
-                onClick={() => open(m.id)}
+                href={placePath(m)}
             >
                 <span className="grid min-w-0 gap-0.5">
                     <strong className="truncate text-sm font-medium">
@@ -55,7 +54,7 @@ export function MissionsPage({
                     <span />
                 )}
                 <ChevronRight />
-            </button>
+            </a>
         );
     };
     return (

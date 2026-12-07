@@ -284,7 +284,6 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
                     currentMission={m}
                     revision={rev}
                     unread={all.inbox.filter((item: any) => !item.seen).length}
-                    nav={nav}
                     newMission={newMission}
                     search={() => setSearch(true)}
                 />
@@ -330,18 +329,12 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
                                 </p>
                             </>
                         ) : page === 'Missions' ? (
-                            <MissionsPage
-                                all={all}
-                                open={(id) => nav(placePath({ id }))}
-                                newMission={newMission}
-                                refresh={refresh}
-                            />
+                            <MissionsPage all={all} newMission={newMission} refresh={refresh} />
                         ) : page === 'Inbox' ? (
                             <InboxPage
                                 inbox={all.inbox}
                                 places={all.missions}
                                 read={(id) => act('inbox.read', id ? { id: String(id) } : {})}
-                                nav={nav}
                             />
                         ) : page === 'Settings' ? (
                             <SettingsPage
@@ -363,7 +356,6 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
                             />
                         ) : (
                             <Manage
-                                nav={nav}
                                 page={page}
                                 data={all}
                                 refresh={refresh}
@@ -394,7 +386,6 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
                 {search && (
                     <SearchDialog
                         places={all.missions}
-                        nav={nav}
                         fail={setError}
                         onDialog={onDialog}
                         close={() => setSearch(false)}

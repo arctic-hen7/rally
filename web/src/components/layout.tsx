@@ -27,14 +27,14 @@ export function TopBar({ children, actions }: { children: ReactNode; actions?: R
 }
 
 // A breadcrumb step leading to `title`; renders as a link when it has a destination
-export function Crumb({ onClick, children }: { onClick?: () => void; children: ReactNode }) {
-    const body = onClick ? (
-        <button
+export function Crumb({ href, children }: { href?: string; children: ReactNode }) {
+    const body = href ? (
+        <a
             className="truncate rounded-md px-1 py-0.5 hover:bg-hover hover:text-ink pointer-coarse:py-2"
-            onClick={onClick}
+            href={href}
         >
             {children}
-        </button>
+        </a>
     ) : (
         <span className="truncate px-1">{children}</span>
     );

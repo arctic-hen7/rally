@@ -20,12 +20,10 @@ export function InboxPage({
     inbox,
     places,
     read,
-    nav,
 }: {
     inbox: Notification[];
     places: Place[];
     read: (id?: number) => void;
-    nav: (address: string) => void;
 }) {
     return (
         <>
@@ -56,21 +54,15 @@ export function InboxPage({
                                     ? (place?.title ?? n.title)
                                     : place.title + ' › ' + n.title;
                             return (
-                                <button
+                                <a
                                     key={n.id}
                                     data-unread={!n.seen}
                                     className="group grid w-full grid-cols-[.5rem_minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-0.5 px-4 py-3 text-left hover:bg-hover/40"
-                                    onClick={() => {
-                                        read(n.id);
-                                        nav(
-                                            withFocus(
-                                                place
-                                                    ? threadPath(place, { id: n.thread })
-                                                    : anyThreadPath(n.thread),
-                                                { run: n.run },
-                                            ),
-                                        );
-                                    }}
+                                    href={withFocus(
+                                        place ? threadPath(place, { id: n.thread }) : anyThreadPath(n.thread),
+                                        { run: n.run },
+                                    )}
+                                    onClick={() => read(n.id)}
                                 >
                                     <i
                                         aria-label={n.seen ? undefined : 'Unread'}
@@ -81,7 +73,7 @@ export function InboxPage({
                                     </span>
                                     <When date={n.created} />
                                     <small className="col-start-2 col-end-4 truncate">{where}</small>
-                                </button>
+                                </a>
                             );
                         })}
                     </Collection>
