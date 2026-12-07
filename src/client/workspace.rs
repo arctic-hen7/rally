@@ -62,7 +62,11 @@ pub fn current(cwd: &Path, url: &str) -> Result<Option<String>> {
 pub fn path(c: &Client, mid: &str) -> Result<PathBuf> {
     let mid = mid.trim_start_matches('#');
     for row in registered(&c.url)?.as_array().unwrap() {
-        if row["id"] == mid {
+        if row["id"] == mid
+            && !row["path"]
+                .as_str()
+                .is_some_and(|p| Path::new(p).starts_with(chat_root(c)))
+        {
             return Ok(PathBuf::from(field(row, "path")?));
         }
     }
@@ -75,11 +79,108 @@ fn git(dir: &Path, args: &[&str]) -> Result<String> {
     }
     Ok(String::from_utf8_lossy(&out.stdout).trim_end().into())
 }
-pub fn open(c: &Client, mid: &str) -> Result<PathBuf> {
+fn chat_root(c: &Client) -> PathBuf {
+    std::env::temp_dir()
+        .join(format!("rally-chat-{}", rustix::process::getuid().as_raw()))
+        .join(digest(&c.url))
+}
+
+pub fn sync(c: &Client, mid: &str, target: Option<&Path>) -> Result<Value> {
+    if let Some(dir) = target {
+        if current(dir, &c.url)?.as_deref() != Some(mid)
+            || !dir.join(".rally/mission.json").is_file()
+        {
+            bail!("This path is not an open checkout of {mid}");
+        }
+    }
+    let result = c.api("repo.sync", &json!({"mission":mid}))?;
+    if target.is_some() || path(c, mid).is_ok() {
+        open(c, mid, target)?;
+    }
+    Ok(result)
+}
+
+pub fn chat(c: &Client, mid: &str, resume: Option<&str>) -> Result<()> {
+    let mission = c.api("mission.show", &json!({"mission": mid}))?;
+    if mission["kind"] != "workspace" {
+        bail!("Choose a workspace for a local chat");
+    }
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    let namespace = chat_root(c);
+    let private = namespace.parent().context("Missing chat directory")?;
+    match fs::DirBuilder::new().mode(0o700).create(private) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e.into()),
+        _ => (),
+    }
+    let meta = fs::symlink_metadata(private)?;
+    if !meta.is_dir()
+        || meta.uid() != rustix::process::getuid().as_raw()
+        || meta.mode() & 0o077 != 0
+    {
+        bail!("Chat directory must be private and owned by this user");
+    }
+    let account = c.api("whoami", &json!({}))?;
+    let root = namespace
+        .join(slug(field(&account, "id")?)?)
+        .join(slug(field(&mission, "id")?)?);
+    if root.join(".rally/mission.json").is_file() {
+        sync(c, field(&mission, "id")?, Some(&root))?;
+    } else {
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&root)?;
+        open(c, mid, Some(&root))?;
+    }
+    let role = c.api("agent.show", &json!({"agent":mission["agent"]}))?;
+    let harness = std::env::var("RALLY_LOCAL_HARNESS").unwrap_or_else(|_| {
+        if std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+            .any(|dir| dir.join("codex").is_file())
+        {
+            "codex".into()
+        } else {
+            "claude".into()
+        }
+    });
+    let mut cmd = Command::new(&harness);
+    let instructions = opt(&role, "instructions");
+    match harness.as_str() {
+        "codex" => {
+            if let Some(session) = resume {
+                cmd.args(["resume", session]);
+            }
+            cmd.args([
+                "-c",
+                &format!(
+                    "developer_instructions={}",
+                    serde_json::to_string(instructions)?
+                ),
+            ]);
+        }
+        "claude" => {
+            if let Some(session) = resume {
+                cmd.args(["--resume", session]);
+            }
+            cmd.args(["--append-system-prompt", instructions]);
+        }
+        _ => bail!("Choose codex or claude for RALLY_LOCAL_HARNESS"),
+    }
+    cmd.envs(super::secrets::read_env(&root.join(".rally.env"))?);
+    if !cmd.current_dir(root).status()?.success() {
+        bail!("Local {harness} session exited unsuccessfully");
+    }
+    Ok(())
+}
+
+pub fn open(c: &Client, mid: &str, target: Option<&Path>) -> Result<PathBuf> {
     let m = c.api("mission.show", &json!({"mission":mid}))?;
     let mid = slug(field(&m, "id")?)?;
     let cfg = read_json(&config_dir().join("config.json"))?;
-    let root = match path(c, mid) {
+    let root = match target
+        .map(Path::to_path_buf)
+        .map(Ok)
+        .unwrap_or_else(|| path(c, mid))
+    {
         Ok(p) => p,
         Err(_) => {
             if let Some(dir) = cfg["directory"].as_str().filter(|s| !s.is_empty()) {

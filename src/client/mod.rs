@@ -112,6 +112,50 @@ impl Client {
 }
 
 const OPS: &[(&str, &str, &str)] = &[
+    ("access.roles", "", "List Rally access roles and actions"),
+    (
+        "access.request",
+        "target role permission reason mission thread",
+        "Request Rally access from a hosted run",
+    ),
+    ("access.grants", "origin", "List standing grants"),
+    (
+        "access.grant",
+        "origin target role permission delegable",
+        "Grant access to a conversation",
+    ),
+    ("access.revoke", "origin grant", "Remove a standing grant"),
+    (
+        "access.decide",
+        "request decision",
+        "Decide a pending access request",
+    ),
+    (
+        "instructions.read",
+        "agent",
+        "Read the agent instructions and revision",
+    ),
+    (
+        "instructions.update",
+        "agent revision instructions",
+        "Replace previously read instructions",
+    ),
+    (
+        "thread.model",
+        "thread agent model effort",
+        "Set the model for an agent in this thread",
+    ),
+    ("thread.fork", "thread title message", "Fork a conversation"),
+    (
+        "thread.side",
+        "thread title message",
+        "Open an ephemeral side conversation",
+    ),
+    (
+        "loop.continue",
+        "thread message",
+        "Dispatch the latest held message",
+    ),
     (
         "secrets.pull",
         "mission",
@@ -149,7 +193,7 @@ const OPS: &[(&str, &str, &str)] = &[
     ),
     (
         "models.settings",
-        "model",
+        "model loop_budget",
         "Read or update the workspace WIP model",
     ),
     ("topic.list", "", "List organisation topics"),
@@ -162,12 +206,12 @@ const OPS: &[(&str, &str, &str)] = &[
     ("mission.show", "mission", "Show a mission and its branches"),
     (
         "mission.create",
-        "topic title description repos confirm",
+        "topic title description repos confirm kind agent private",
         "Create a mission",
     ),
     (
         "mission.update",
-        "mission title description status",
+        "mission title description status private",
         "Edit mission details",
     ),
     ("status.list", "", "List workspace mission statuses"),
@@ -199,7 +243,7 @@ const OPS: &[(&str, &str, &str)] = &[
     ("member.list", "mission", "List mission members"),
     (
         "member.add",
-        "mission principal confirm",
+        "mission principal confirm share",
         "Grant access to the whole mission",
     ),
     (
@@ -210,7 +254,11 @@ const OPS: &[(&str, &str, &str)] = &[
     ("account.invite", "email role", "Invite a local user"),
     ("account.service", "name", "Create a service user and token"),
     ("people.list", "", "List organisation principals"),
-    ("token.create", "name", "Issue a personal API token"),
+    (
+        "token.create",
+        "name role permission target",
+        "Issue a personal API token",
+    ),
     ("token.list", "", "List personal tokens"),
     ("token.revoke", "id", "Revoke a token"),
     ("connection.list", "", "List your personal Git connections"),
@@ -356,12 +404,12 @@ const OPS: &[(&str, &str, &str)] = &[
     ),
     (
         "routine.create",
-        "name command triggers repos directory",
+        "name command triggers repos directory thread policy",
         "Create a cron or webhook routine",
     ),
     (
         "routine.update",
-        "routine name command triggers repos directory",
+        "routine name command triggers repos directory policy",
         "Edit a routine",
     ),
     ("routine.enable", "routine", "Enable a routine"),
@@ -382,23 +430,28 @@ const OPS: &[(&str, &str, &str)] = &[
     ("whoami", "", "Show the current principal"),
     (
         "search",
-        "query mission limit offset",
+        "query mission thread limit offset",
         "Search accessible conversations",
     ),
     ("read", "thread", "Read thread Markdown"),
     ("pull", "thread output", "Export Markdown messages as YAML"),
     (
         "post",
-        "thread body mentions refs confirm key silent",
+        "thread body mentions refs confirm share key silent steer",
         "Post a message and optionally dispatch agents",
     ),
     (
         "open",
-        "mission print-path",
+        "mission path print-path",
         "Materialise a mission and register its root",
     ),
     ("path", "mission", "Print the local mission path"),
-    ("sync", "mission", "Refresh branch states"),
+    (
+        "chat",
+        "mission resume",
+        "Start or resume a native workspace chat",
+    ),
+    ("sync", "mission path", "Refresh branch states"),
     (
         "wip",
         "mission name thread summary fork",
@@ -454,7 +507,8 @@ fn cli() -> Command {
         let (group, name) = op.split_once('.').unwrap_or(("", op));
         let mut c = Command::new(name).about(help);
         let positional = match op {
-            "open" | "path" | "mission.show" | "mission.update" | "mission.fork" => Some("mission"),
+            "open" | "sync" | "chat" | "path" | "mission.show" | "mission.update"
+            | "mission.fork" => Some("mission"),
             "read" | "pull" => Some("thread"),
             "search" => Some("query"),
             "shell-init" => Some("shell"),
@@ -471,6 +525,9 @@ fn cli() -> Command {
             });
             if [
                 "silent",
+                "steer",
+                "share",
+                "delegable",
                 "preview",
                 "token-stdin",
                 "handover",
@@ -543,6 +600,9 @@ pub fn main() -> Result<()> {
     for key in keys.split_whitespace() {
         if [
             "silent",
+            "steer",
+            "share",
+            "delegable",
             "preview",
             "token-stdin",
             "handover",
@@ -564,8 +624,19 @@ pub fn main() -> Result<()> {
             }
         } else if let Some(value) = m.get_one::<String>(key) {
             d[key] = if [
-                "private", "invites", "triggers", "repos", "answer", "settings", "payload",
-                "offset", "limit",
+                "private",
+                "invites",
+                "triggers",
+                "repos",
+                "answer",
+                "settings",
+                "payload",
+                "offset",
+                "limit",
+                "revision",
+                "message",
+                "policy",
+                "loop_budget",
             ]
             .contains(&key)
             {
@@ -633,15 +704,33 @@ pub fn main() -> Result<()> {
     } else {
         None
     })?;
-    let local = || workspace::current(&std::env::current_dir()?, &client.url);
+    let cwd = std::env::current_dir()?;
+    let target = d["path"].as_str().map(PathBuf::from);
+    let local = || {
+        workspace::current(
+            if op == "sync" {
+                target.as_deref().unwrap_or(&cwd)
+            } else {
+                &cwd
+            },
+            &client.url,
+        )
+    };
     if d["mission"].is_null()
         && keys.split_whitespace().any(|k| k == "mission")
-        && op != "search"
+        && !matches!(op.as_str(), "search" | "access.request")
         && op != "mission.list"
     {
-        d["mission"] = json!(std::env::var("RALLY_MISSION").ok().or(local()?));
+        d["mission"] = if op == "sync" && target.is_some() {
+            json!(local()?)
+        } else {
+            json!(std::env::var("RALLY_MISSION").ok().or(local()?))
+        };
     }
-    if d["thread"].is_null() && keys.split_whitespace().any(|k| k == "thread") {
+    if !matches!(op.as_str(), "search" | "access.request" | "routine.create")
+        && d["thread"].is_null()
+        && keys.split_whitespace().any(|k| k == "thread")
+    {
         d["thread"] = json!(
             std::env::var("RALLY_THREAD")
                 .ok()
@@ -666,7 +755,7 @@ pub fn main() -> Result<()> {
     let result = match op.as_str() {
         "secrets.pull" | "secrets.push" => secrets::sync(&client, &op, &d)?,
         "open" => {
-            let dir = workspace::open(&client, field(&d, "mission")?)?;
+            let dir = workspace::open(&client, field(&d, "mission")?, target.as_deref())?;
             if d["print-path"] == true {
                 println!("{}", dir.display());
             } else {
@@ -732,13 +821,8 @@ pub fn main() -> Result<()> {
             export(&client, &d)?;
             return Ok(());
         }
-        "sync" => {
-            let result = client.api("repo.sync", &d)?;
-            if workspace::path(&client, field(&d, "mission")?).is_ok() {
-                workspace::open(&client, field(&d, "mission")?)?;
-            }
-            result
-        }
+        "sync" => workspace::sync(&client, field(&d, "mission")?, target.as_deref())?,
+        "chat" => return workspace::chat(&client, field(&d, "mission")?, d["resume"].as_str()),
         "repo.status" => client.api("repo.list", &d)?,
         "wip" => client.api("repo.wip", &d)?,
         "thread.mute" => {

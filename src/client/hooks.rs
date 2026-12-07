@@ -97,7 +97,13 @@ pub fn capture(adapter: &str) -> Result<()> {
             .unwrap_or_else(|| timestamp.to_string())
     });
     let key = digest(&format!("{session}|{turn}|{role}|{text}"));
-    let title = if role == "user" {
+    let title = if let Some(native) = d["session_title"]
+        .as_str()
+        .or(d["thread_name"].as_str())
+        .filter(|s| !s.trim().is_empty())
+    {
+        native.chars().take(100).collect()
+    } else if role == "user" {
         text.lines()
             .next()
             .unwrap_or(adapter)

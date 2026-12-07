@@ -53,7 +53,7 @@ fn write_env(root: &Path, entries: &Value) -> Result<()> {
     write_json(&root.join(".rally/secrets.json"), &baseline)?;
     Ok(())
 }
-fn read_env(path: &Path) -> Result<BTreeMap<String, String>> {
+pub(super) fn read_env(path: &Path) -> Result<BTreeMap<String, String>> {
     let mut out = BTreeMap::new();
     for (i, line) in fs::read_to_string(path)?.lines().enumerate() {
         let line = line.trim();
