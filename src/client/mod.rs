@@ -118,18 +118,6 @@ const OPS: &[(&str, &str, &str)] = &[
         "target role permission reason mission thread",
         "Request Rally access from a hosted run",
     ),
-    ("access.grants", "origin", "List standing grants"),
-    (
-        "access.grant",
-        "origin target role permission delegable",
-        "Grant access to a conversation",
-    ),
-    ("access.revoke", "origin grant", "Remove a standing grant"),
-    (
-        "access.decide",
-        "request decision",
-        "Decide a pending access request",
-    ),
     (
         "instructions.read",
         "agent",
@@ -660,6 +648,9 @@ pub fn main() -> Result<()> {
         } else {
             std::fs::read_to_string(file)?
         });
+    }
+    if op.starts_with("access.") && std::env::var_os("RALLY_RUN").is_none() {
+        bail!("Rally access commands require a hosted agent run");
     }
     if op == "connection.create" {
         warn_http(opt(&d, "host"));

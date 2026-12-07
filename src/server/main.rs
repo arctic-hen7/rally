@@ -64,6 +64,7 @@ pub struct Actor {
     routine: Option<String>,
     job: Option<String>,
     scope: Option<policy::Scope>,
+    root_event: Option<i64>,
 }
 
 pub struct Error(anyhow::Error);

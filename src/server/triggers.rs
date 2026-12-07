@@ -58,7 +58,7 @@ pub async fn webhook(
     }
     let mut jobs = vec![];
     for row in sqlx::query("SELECT to_jsonb(r) AS definition FROM routines r JOIN routine_triggers t ON t.routine=r.id JOIN webhooks w ON w.id=t.webhook AND w.owner_id=r.owner_id WHERE t.webhook=$1 AND r.enabled FOR SHARE OF r,w").bind(hook).fetch_all(&mut *tx).await?{
-        jobs.push(enqueue(&mut tx,&row.get("definition"),&payload).await?);
+        jobs.push(enqueue(&mut tx,&row.get("definition"),&payload,None).await?);
     }
     tx.commit().await?;
     Ok((StatusCode::ACCEPTED, Json(json!({"jobs":jobs}))).into_response())
@@ -68,12 +68,13 @@ pub async fn enqueue(
     tx: &mut Transaction<'_, Postgres>,
     r: &Value,
     payload: &Value,
+    root_event: Option<i64>,
 ) -> Result<String> {
     if r["enabled"] != true {
         bail!("Routine disabled");
     }
     let jid = id("job");
-    sqlx::query("INSERT INTO jobs(id,routine,owner_id,payload,status,definition,origin,policy) VALUES($1,$2,$3,$4,'queued',$5,$6,$7)").bind(&jid).bind(field(r,"id")?).bind(field(r,"owner_id")?).bind(payload).bind(r).bind(r["origin"].as_str()).bind(r.get("policy").filter(|p|!p.is_null())).execute(&mut **tx).await?;
+    sqlx::query("INSERT INTO jobs(id,routine,owner_id,payload,status,definition,origin,policy,root_event) VALUES($1,$2,$3,$4,'queued',$5,$6,$7,$8)").bind(&jid).bind(field(r,"id")?).bind(field(r,"owner_id")?).bind(payload).bind(r).bind(r["origin"].as_str()).bind(r.get("policy").filter(|p|!p.is_null())).bind(root_event).execute(&mut **tx).await?;
     Ok(jid)
 }
 
@@ -197,7 +198,7 @@ pub async fn replace(
 pub async fn schedule(app: &App) -> Result<()> {
     let mut tx = app.db.begin().await?;
     for row in sqlx::query("SELECT t.id,t.cron,t.timezone,to_jsonb(r) AS definition FROM routine_triggers t JOIN routines r ON r.id=t.routine WHERE r.enabled AND t.next_at<=now() FOR UPDATE OF t,r SKIP LOCKED").fetch_all(&mut *tx).await?{
-        enqueue(&mut tx,&row.get("definition"),&json!({})).await?;
+        enqueue(&mut tx,&row.get("definition"),&json!({}),None).await?;
         let next=upcoming(row.get("cron"),row.get("timezone")).ok().and_then(|v|v.first().copied());
         sqlx::query("UPDATE routine_triggers SET next_at=$2 WHERE id=$1").bind(row.get::<String,_>("id")).bind(next).execute(&mut *tx).await?;
     }

@@ -267,18 +267,12 @@ pub(super) async fn dispatch(
     let tid = field(t, "id")?;
     let mid = field(t, "mission")?;
     let mut runs = vec![];
-    let root = if let Some(run) = &a.run {
-        sqlx::query_scalar::<_, Option<i64>>("SELECT root_event FROM runs WHERE id=$1")
-            .bind(run)
-            .fetch_one(&mut **tx)
-            .await?
-            .unwrap_or(msg)
-    } else {
-        msg
-    };
-    for aid in agents {
+    let root = a.root_event.unwrap_or(msg);
+    if !agents.is_empty() {
         policy::require(app, a, "dispatch", tid).await?;
-        if a.run.is_some() {
+    }
+    for aid in agents {
+        if a.run.is_some() || a.root_event.is_some() {
             sqlx::query("INSERT INTO dispatch_roots SELECT $1,loop_budget FROM model_settings ON CONFLICT DO NOTHING").bind(root).execute(&mut **tx).await?;
             let consumed = sqlx::query(
                 "UPDATE dispatch_roots SET remaining=remaining-1 WHERE message=$1 AND remaining>0",
@@ -317,9 +311,12 @@ pub(super) async fn dispatch(
                 Some(scope) => Some(json!(scope.effective(app).await?)),
                 None => None,
             };
-            sqlx::query("INSERT INTO runs(id,session,dispatcher,trigger,status,readers,grants,model,effort,instructions,working_thread,root_event,ceiling,routine_dispatch)
-                SELECT $1,$2,$3,$4,$9,$7::text[],$5,coalesce(s.model,b.model),coalesce(s.effort,b.effort),a.instructions,$8,$10,$11,$13 FROM agents a JOIN agent_bindings b ON b.agent=a.id JOIN sessions s ON s.id=$2 WHERE a.id=$6 AND b.mission=$12")
+            let inserted = sqlx::query("INSERT INTO runs(id,session,dispatcher,trigger,status,readers,grants,model,effort,instructions,working_thread,root_event,ceiling,routine_dispatch)
+                SELECT $1,$2,$3,$4,$9,$7::text[],$5,coalesce(s.model,b.model),coalesce(s.effort,b.effort),a.instructions,$8,$10,$11,$13 FROM agents a JOIN agent_bindings b ON b.agent=a.id JOIN sessions s ON s.id=$2 WHERE a.id=$6 AND b.mission=$12 AND EXISTS(SELECT 1 FROM members WHERE mission=$12 AND principal=$6)")
                 .bind(&r).bind(&session).bind(&a.uid).bind(msg).bind(grants).bind(&aid).bind(readers).bind(&work).bind(if active.is_some(){"waiting"}else{"queued"}).bind(root).bind(ceiling).bind(mid).bind(a.job.is_some()).execute(&mut **tx).await?;
+            if inserted.rows_affected() != 1 {
+                bail!("Agent is no longer in this mission");
+            }
             r
         };
         runs.push(rid);
@@ -339,6 +336,7 @@ async fn steer_side(app: &App, a: &Actor, rid: &str, d: &Value) -> Result<Value>
     personal(a)?;
     let mut tx = app.db.begin().await?;
     let row=sqlx::query("SELECT r.working_thread,t.mission,s.thread FROM runs r JOIN sessions s ON s.id=r.session JOIN threads t ON t.id=s.thread WHERE r.id=$1 AND r.status IN ('queued','working','interrupted','continuing') AND can_chat($2,s.thread) FOR UPDATE OF r").bind(rid).bind(&a.uid).fetch_optional(&mut *tx).await?.ok_or_else(||anyhow::anyhow!("Run ended or inaccessible"))?;
+    policy::require(app, a, "run.steer", row.get("thread")).await?;
     policy::require(app, a, "run.steer", row.get("thread")).await?;
     let tid: Option<String> = row.get("working_thread");
     let tid = tid.ok_or_else(|| anyhow::anyhow!("Run has no working conversation"))?;

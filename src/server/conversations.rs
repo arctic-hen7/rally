@@ -190,7 +190,7 @@ pub async fn title(app: &App, tid: &str, mid: &str, body: &str) -> Result<()> {
         body.chars().take(2000).collect::<String>()
     );
     let mut request = prompt.clone();
-    for _ in 0..3 {
+    for attempt in 1..=3 {
         let candidate = runtime::small_model(app, root.path(), &request, vec![]).await?;
         let Some(title) = candidate
             .trim()
@@ -203,26 +203,21 @@ pub async fn title(app: &App, tid: &str, mid: &str, body: &str) -> Result<()> {
         };
         let title = title.chars().take(100).collect::<String>();
         let mut tx = app.db.begin().await?;
-        if unique_title(&mut tx, mid, &title, Some(tid)).await? != title {
+        let available = unique_title(&mut tx, mid, &title, Some(tid)).await?;
+        if available != title && attempt < 3 {
             request = format!(
                 "{prompt}\nDo not use {title:?}. That title is taken. Rephrase it minimally."
             );
             continue;
         }
-        let unique =
-            sqlx::query("UPDATE threads SET title=$2,auto_title=false WHERE id=$1 AND auto_title")
-                .bind(tid)
-                .bind(&title)
-                .execute(&mut *tx)
-                .await;
-        match unique {
-            Ok(_) => {
-                tx.commit().await?;
-                let _ = app.events.send(mid.into());
-                return Ok(());
-            }
-            Err(e) => return Err(e.into()),
-        }
+        sqlx::query("UPDATE threads SET title=$2,auto_title=false WHERE id=$1 AND auto_title")
+            .bind(tid)
+            .bind(available)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        let _ = app.events.send(mid.into());
+        break;
     }
     Ok(())
 }

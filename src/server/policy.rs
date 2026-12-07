@@ -379,9 +379,6 @@ pub async fn authorize(app: &App, a: &Actor, op: &str, d: &Value) -> Result<()> 
             .into(),
     };
     require(app, a, op, &target).await?;
-    if op == "post" && d["mentions"].as_array().is_some_and(|m| !m.is_empty()) {
-        require(app, a, "dispatch", &target).await?;
-    }
     if op == "post" && d["steer"] == true {
         require(app, a, "run.steer", &target).await?;
     }
@@ -542,36 +539,39 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
                 "granted"
             }
         );
-        sqlx::query(
-            "INSERT INTO messages(thread,actor,author,body,source) VALUES($1,$2,$3,$4,'event')",
+        let event: i64 = sqlx::query_scalar(
+            "INSERT INTO messages(thread,actor,author,body,source) VALUES($1,$2,$3,$4,'event') RETURNING id",
         )
         .bind(tid)
         .bind(&a.uid)
         .bind(&a.name)
         .bind(&body)
-        .execute(&mut *tx)
+        .fetch_one(&mut *tx)
         .await?;
-        let mut recipient = rid.to_string();
-        if active || decision != "deny" {
-            if active {
-                let msg:i64=sqlx::query_scalar("INSERT INTO messages(thread,actor,author,body,source,silent) VALUES($1,$2,'Rally',$3,'rally',true) RETURNING id").bind(tid).bind(&a.uid).bind(&body).fetch_one(&mut *tx).await?;
-                sqlx::query("INSERT INTO run_inputs(run,message,kind) VALUES($1,$2,'steer')")
-                    .bind(rid)
-                    .bind(msg)
-                    .execute(&mut *tx)
-                    .await?;
-            } else {
-                let result = chat::post_hosted(
-                    app,
-                    a,
-                    &json!({"body":body,"mentions":[agent],"silent":true}),
-                    &t,
-                    &mut tx,
-                )
+        let mut recipient = rid.to_owned();
+        if active {
+            sqlx::query("INSERT INTO run_inputs(run,message,kind) VALUES($1,$2,'steer')")
+                .bind(rid)
+                .bind(event)
+                .execute(&mut *tx)
                 .await?;
-                recipient = field_run(&result)?.into();
-                sqlx::query("UPDATE runs next SET ceiling=prev.ceiling,readers=prev.readers,grants=prev.grants,root_event=prev.root_event,routine_dispatch=prev.routine_dispatch FROM runs prev WHERE next.id=$1 AND prev.id=$2").bind(&recipient).bind(rid).execute(&mut *tx).await?;
-            }
+        } else if decision != "deny" {
+            recipient = chat::dispatch(
+                app,
+                a,
+                &t,
+                &mut tx,
+                vec![agent.into()],
+                event,
+                std::slice::from_ref(&a.uid),
+                &json!({}),
+                false,
+            )
+            .await?
+            .into_iter()
+            .next()
+            .context("No responding agent")?;
+            sqlx::query("UPDATE runs next SET ceiling=prev.ceiling,readers=prev.readers,grants=prev.grants,root_event=prev.root_event,routine_dispatch=prev.routine_dispatch FROM runs prev WHERE next.id=$1 AND prev.id=$2").bind(&recipient).bind(rid).execute(&mut *tx).await?;
         }
         if decision != "deny" {
             sqlx::query("INSERT INTO access_grants(id,origin,target,role,actions,issuer) VALUES($1,$2,$3,$4,$5,$6)").bind(id("gr")).bind(if decision=="thread"{tid}else{&recipient}).bind(target).bind(req.get::<Option<String>,_>("role")).bind(acts).bind(&a.uid).execute(&mut *tx).await?;
@@ -611,9 +611,6 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
         }
         _ => bail!("Unknown operation"),
     }
-}
-fn field_run(result: &Value) -> Result<&str> {
-    result["runs"][0].as_str().context("No responding agent")
 }
 pub async fn pat(app: &App, a: &Actor, d: &Value) -> Result<Option<Value>> {
     if d.get("role").is_none() && d.get("permission").is_none() && d.get("target").is_none() {

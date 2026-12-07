@@ -270,7 +270,7 @@ CREATE TABLE IF NOT EXISTS access_requests (
     reason text NOT NULL, decision text, created timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE routines ADD COLUMN IF NOT EXISTS origin text REFERENCES threads;
-ALTER TABLE jobs ADD COLUMN IF NOT EXISTS origin text REFERENCES threads;
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS origin text REFERENCES threads, ADD COLUMN IF NOT EXISTS root_event bigint REFERENCES messages;
 ALTER TABLE tokens ADD COLUMN IF NOT EXISTS policy jsonb;
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS ceiling jsonb;
 ALTER TABLE routines ADD COLUMN IF NOT EXISTS policy jsonb;

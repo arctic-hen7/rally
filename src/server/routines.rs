@@ -205,7 +205,7 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
                 }
             }
             "routine.trigger" => {
-                let job = triggers::enqueue(&mut tx, &r, &d["payload"]).await?;
+                let job = triggers::enqueue(&mut tx, &r, &d["payload"], a.root_event).await?;
                 tx.commit().await?;
                 return Ok(json!({"id":job}));
             }

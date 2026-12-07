@@ -143,7 +143,7 @@ pub async fn supervise(app: App) -> Result<()> {
         tokio::select! {
             _=stop.changed()=>break,
             _=interval.tick()=>{
-                sqlx::query("WITH ready AS (SELECT DISTINCT ON (session) id,session FROM runs w WHERE status='waiting' AND NOT EXISTS(SELECT 1 FROM runs active WHERE active.session=w.session AND active.status IN ('queued','working','interrupted','stopping','continuing')) ORDER BY session,created,id) UPDATE runs r SET status='queued',instructions=a.instructions FROM ready JOIN sessions s ON s.id=ready.session JOIN agents a ON a.id=s.agent WHERE r.id=ready.id").execute(&app.db).await?;
+                sqlx::query("WITH ready AS (SELECT DISTINCT ON (session) id,session FROM runs w WHERE status='waiting' AND NOT EXISTS(SELECT 1 FROM runs active WHERE active.session=w.session AND active.status IN ('queued','working','interrupted','stopping','continuing')) ORDER BY session,created,id) UPDATE runs r SET status='queued' FROM ready WHERE r.id=ready.id").execute(&app.db).await?;
                 while tasks.len()<parallel{
                     let token=secret();
                     let row=sqlx::query("WITH picked AS (SELECT id,status FROM runs WHERE status IN ('queued','interrupted') ORDER BY created LIMIT 1 FOR UPDATE SKIP LOCKED) UPDATE runs r SET status='working',instructions=(SELECT a.instructions FROM agents a JOIN sessions s ON s.agent=a.id WHERE s.id=r.session),token_digest=$1,started=coalesce(started,now()),updated=now() FROM picked p WHERE r.id=p.id RETURNING r.id,p.status").bind(digest(&token)).fetch_optional(&app.db).await?;
@@ -167,6 +167,12 @@ pub async fn supervise(app: App) -> Result<()> {
 async fn drive(app: &App, rid: &str, token: &str, resuming: bool) -> Result<()> {
     let r=one(&app.db,"SELECT to_jsonb(r)||jsonb_build_object('native',s.native,'thread',s.thread,'agent',s.agent,'mission',t.mission,'fork_path',s.fork_path,'surface',m.kind) FROM runs r JOIN sessions s ON s.id=r.session JOIN threads t ON t.id=s.thread JOIN missions m ON m.id=t.mission WHERE r.id=$1",&[rid]).await?;
     let mid = field(&r, "mission")?;
+    let admitted: bool = sqlx::query_scalar(
+        "SELECT can_chat($1,$2) AND EXISTS(SELECT 1 FROM members WHERE mission=$3 AND principal=$4)",
+    ).bind(field(&r, "dispatcher")?).bind(field(&r, "thread")?).bind(mid).bind(field(&r, "agent")?).fetch_one(&app.db).await?;
+    if !admitted {
+        bail!("The dispatcher or agent no longer has access to this conversation");
+    }
     let root = git::workspace(app, mid);
     tokio::fs::create_dir_all(&root).await?;
     let repos = git::sync_before_run(app, mid, rid).await?;
