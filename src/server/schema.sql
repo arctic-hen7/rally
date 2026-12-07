@@ -112,7 +112,7 @@ ALTER TABLE threads ADD COLUMN IF NOT EXISTS creator text REFERENCES people,
     ADD COLUMN IF NOT EXISTS archived boolean NOT NULL DEFAULT false,
     ADD COLUMN IF NOT EXISTS auto_title boolean NOT NULL DEFAULT false;
 CREATE OR REPLACE FUNCTION can_read(uid text, mid text) RETURNS boolean LANGUAGE sql STABLE AS $$
-    SELECT EXISTS(SELECT 1 FROM missions m WHERE m.id=mid AND (m.creator=uid OR (NOT m.private AND (
+    SELECT EXISTS(SELECT 1 FROM missions m WHERE m.id=mid AND ((m.private AND m.creator=uid) OR (NOT m.private AND (
         EXISTS(SELECT 1 FROM people WHERE id=uid AND (owner OR admin))
         OR EXISTS(SELECT 1 FROM members WHERE mission=mid AND (principal=uid OR principal IN
             (SELECT group_id FROM group_members WHERE person=uid)))))))
@@ -136,8 +136,14 @@ ALTER TABLE messages ADD COLUMN IF NOT EXISTS native_reply jsonb;
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS next_input bigint REFERENCES messages;
 ALTER TABLE skills ADD COLUMN IF NOT EXISTS description text NOT NULL DEFAULT '';
 
-CREATE TABLE IF NOT EXISTS model_settings (singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton), wip text NOT NULL);
-INSERT INTO model_settings(wip) VALUES ('gpt-6-luna') ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS model_settings (singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton), small_model text NOT NULL);
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='model_settings' AND column_name='wip') THEN
+        ALTER TABLE model_settings RENAME COLUMN wip TO small_model;
+    END IF;
+END $$;
+INSERT INTO model_settings(small_model) VALUES ('gpt-6-luna') ON CONFLICT DO NOTHING;
 ALTER TABLE routines DROP COLUMN IF EXISTS hook_hash, DROP COLUMN IF EXISTS cron, DROP COLUMN IF EXISTS next_at;
 CREATE TABLE IF NOT EXISTS webhooks (
     id text PRIMARY KEY, owner_id text NOT NULL REFERENCES people, name text NOT NULL

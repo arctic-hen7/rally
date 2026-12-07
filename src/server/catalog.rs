@@ -70,6 +70,7 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
             let mid=mission(app,a,field(d,"mission")?,op!="mission.show").await?;
             if op!="mission.show"{personal(a)?;}
             if op=="mission.update" {
+                if d.get("kind").is_some() || d.get("agent").is_some() {bail!("The mission type and fixed agent are chosen at creation");}
                 let mut tx=db.begin().await?;
                 sqlx::query("SELECT id FROM missions WHERE id=$1 FOR UPDATE").bind(&mid).execute(&mut *tx).await?;
                 if let Some(private)=d["private"].as_bool() {

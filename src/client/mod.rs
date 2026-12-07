@@ -194,7 +194,7 @@ const OPS: &[(&str, &str, &str)] = &[
     (
         "models.settings",
         "model loop_budget",
-        "Read or update the workspace WIP model",
+        "Read or update the small model and organisation loop budget",
     ),
     ("topic.list", "", "List organisation topics"),
     ("topic.create", "slug name", "Create a topic"),
@@ -519,6 +519,7 @@ fn cli() -> Command {
         };
         for key in keys.split_whitespace() {
             let mut arg = Arg::new(key).long(match key {
+                "loop_budget" => "loop-budget",
                 "mentions" => "mention",
                 "refs" => "link",
                 k => k,

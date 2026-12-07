@@ -68,7 +68,7 @@ pub async fn create(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> 
     )
     .await?;
     let side = op == "thread.side";
-    if m["kind"] == "bot" && !side {
+    if m["kind"] == "bot" && op == "thread.create" {
         bail!("Use a side chat for a bot conversation")
     }
     if let Some(t) = &source {
@@ -82,6 +82,19 @@ pub async fn create(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> 
     let tid = id("th");
     let supplied = d["title"].as_str().filter(|s| !s.trim().is_empty());
     let mut tx = app.db.begin().await?;
+    // Sharing and creating conversations serialize on the same mission
+    sqlx::query("SELECT id FROM missions WHERE id=$1 FOR UPDATE")
+        .bind(&mid)
+        .execute(&mut *tx)
+        .await?;
+    if !sqlx::query_scalar::<_, bool>("SELECT can_read($1,$2)")
+        .bind(&a.uid)
+        .bind(&mid)
+        .fetch_one(&mut *tx)
+        .await?
+    {
+        bail!("Access denied");
+    }
     let base = if let Some(t) = &source {
         format!(
             "{} · {}",
@@ -171,15 +184,14 @@ pub async fn title(app: &App, tid: &str, mid: &str, body: &str) -> Result<()> {
     {
         return Ok(());
     }
-    let root = git::workspace(app, mid);
-    tokio::fs::create_dir_all(&root).await?;
+    let root = tempfile::TempDir::new_in(&app.root)?;
     let prompt = format!(
         "Write a short chat title for this first message. Return only the title.\n{}",
         body.chars().take(2000).collect::<String>()
     );
     let mut request = prompt.clone();
     for _ in 0..3 {
-        let candidate = runtime::summary(app, &root, &request).await?;
+        let candidate = runtime::small_model(app, root.path(), &request, vec![]).await?;
         let Some(title) = candidate
             .trim()
             .lines()

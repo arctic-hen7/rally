@@ -224,9 +224,19 @@ async fn rpc(
                         .ok_or_else(|| anyhow::anyhow!("Loop budget must be a positive integer"))
                 })
                 .transpose()?;
-            let row = sqlx::query("UPDATE model_settings SET wip=coalesce($1,wip),loop_budget=coalesce($2,loop_budget) RETURNING wip,loop_budget")
-                .bind(data.get("model").map(|_| field(&data, "model")).transpose()?).bind(budget).fetch_one(&app.db).await?;
-            json!({"model":row.get::<String,_>("wip"),"loop_budget":row.get::<i32,_>("loop_budget"),"provider":app.provider.status()})
+            let model = data
+                .get("model")
+                .map(|_| field(&data, "model"))
+                .transpose()?;
+            let row = if model.is_some() || budget.is_some() {
+                sqlx::query("UPDATE model_settings SET small_model=coalesce($1,small_model),loop_budget=coalesce($2,loop_budget) RETURNING small_model,loop_budget")
+                    .bind(model).bind(budget).fetch_one(&app.db).await?
+            } else {
+                sqlx::query("SELECT small_model,loop_budget FROM model_settings")
+                    .fetch_one(&app.db)
+                    .await?
+            };
+            json!({"model":row.get::<String,_>("small_model"),"loop_budget":row.get::<i32,_>("loop_budget"),"provider":app.provider.status()})
         }
         s if s.starts_with("secrets.") => secrets::call(&app, &a, s, &data).await?,
         "resource.privacy" => access::privacy(&app, &a, &data).await?,

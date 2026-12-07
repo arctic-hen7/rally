@@ -102,6 +102,12 @@ pub(super) async fn post_hosted(
     } else {
         "rally"
     };
+    if t["archived"] == true {
+        sqlx::query("UPDATE threads SET archived=false WHERE id=$1 AND ephemeral")
+            .bind(tid)
+            .execute(&mut **tx)
+            .await?;
+    }
     let key = d["key"].as_str().map(|k| format!("{actor}:{k}"));
     let Some(msg) = message(tx, tid, &a.name, &actor, source, body, key.as_deref()).await? else {
         let old: i64 =
@@ -321,11 +327,11 @@ pub(super) async fn dispatch(
     Ok(runs)
 }
 
-pub async fn record_work(app: &App, rid: &str, body: &str, key: &str) -> Result<()> {
+pub async fn record_work(app: &App, rid: &str, body: &str, key: &str, source: &str) -> Result<()> {
     if body.is_empty() {
         return Ok(());
     }
-    sqlx::query("INSERT INTO messages(thread,author,actor,source,body,origin_key) SELECT r.working_thread,a.name,a.id,'agent',$2,$3 FROM runs r JOIN sessions s ON s.id=r.session JOIN agents a ON a.id=s.agent WHERE r.id=$1 AND r.working_thread IS NOT NULL ON CONFLICT(thread,origin_key) DO NOTHING").bind(rid).bind(body).bind(key).execute(&app.db).await?;
+    sqlx::query("INSERT INTO messages(thread,author,actor,source,body,origin_key) SELECT r.working_thread,a.name,a.id,$4,$2,$3 FROM runs r JOIN sessions s ON s.id=r.session JOIN agents a ON a.id=s.agent WHERE r.id=$1 AND r.working_thread IS NOT NULL ON CONFLICT(thread,origin_key) DO NOTHING").bind(rid).bind(body).bind(key).bind(source).execute(&app.db).await?;
     Ok(())
 }
 
@@ -375,8 +381,19 @@ async fn steer_side(app: &App, a: &Actor, rid: &str, d: &Value) -> Result<Value>
     Ok(json!({"id":msg,"run":rid}))
 }
 
+async fn lock_run_thread(tx: &mut Transaction<'_, Postgres>, rid: &str) -> Result<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext(s.thread)) FROM runs r JOIN sessions s ON s.id=r.session WHERE r.id=$1").bind(rid).execute(&mut **tx).await?;
+    Ok(())
+}
+
+async fn archive_if_idle(tx: &mut Transaction<'_, Postgres>, tid: &str) -> Result<()> {
+    sqlx::query("UPDATE threads SET archived=true WHERE id=$1 AND ephemeral AND NOT EXISTS(SELECT 1 FROM runs r JOIN sessions s ON s.id=r.session WHERE s.thread=$1 AND r.status IN ('queued','waiting','working','stopping','interrupted','continuing'))").bind(tid).execute(&mut **tx).await?;
+    Ok(())
+}
+
 pub async fn finish(app: &App, rid: &str, status: &str, body: &str) -> Result<()> {
     let mut tx = app.db.begin().await?;
+    lock_run_thread(&mut tx, rid).await?;
     let r=sqlx::query("SELECT s.thread,s.agent,t.mission,a.name,r.dispatcher FROM runs r JOIN sessions s ON s.id=r.session JOIN threads t ON t.id=s.thread JOIN agents a ON a.id=s.agent WHERE r.id=$1 AND r.status IN ('working','stopping','interrupted') FOR UPDATE OF r").bind(rid).fetch_optional(&mut *tx).await?;
     let Some(r) = r else { return Ok(()) };
     let tid: &str = r.get("thread");
@@ -415,7 +432,7 @@ pub async fn finish(app: &App, rid: &str, status: &str, body: &str) -> Result<()
         )
         .await?;
     }
-    sqlx::query("UPDATE threads SET archived=true WHERE id=$1 AND ephemeral AND NOT EXISTS(SELECT 1 FROM runs r JOIN sessions s ON s.id=r.session WHERE s.thread=$1 AND r.status='waiting')").bind(tid).execute(&mut *tx).await?;
+    archive_if_idle(&mut tx, tid).await?;
     notify(
         &mut tx,
         r.get("dispatcher"),
@@ -723,7 +740,11 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
                 personal(a)?;
             }
             if op == "run.stop" {
-                execute(db,"UPDATE runs SET status=CASE WHEN status IN ('queued','continuing','interrupted') THEN 'stopped' ELSE 'stopping' END WHERE id=$1 AND status IN ('queued','working','interrupted','continuing')",&[rid]).await?;
+                let mut tx = db.begin().await?;
+                lock_run_thread(&mut tx, rid).await?;
+                sqlx::query("UPDATE runs SET status=CASE WHEN status='working' THEN 'stopping' ELSE 'stopped' END WHERE id=$1 AND status IN ('queued','waiting','working','interrupted','continuing')").bind(rid).execute(&mut *tx).await?;
+                archive_if_idle(&mut tx, field(&r, "thread")?).await?;
+                tx.commit().await?;
             }
             if op == "run.steer" {
                 return steer_side(app, a, rid, d).await;

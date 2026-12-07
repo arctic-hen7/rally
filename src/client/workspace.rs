@@ -86,6 +86,7 @@ fn chat_root(c: &Client) -> PathBuf {
 }
 
 pub fn sync(c: &Client, mid: &str, target: Option<&Path>) -> Result<Value> {
+    let mid = mid.trim_start_matches('#');
     if let Some(dir) = target {
         if current(dir, &c.url)?.as_deref() != Some(mid)
             || !dir.join(".rally/mission.json").is_file()

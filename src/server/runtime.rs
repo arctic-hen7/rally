@@ -66,22 +66,27 @@ impl Wire {
 }
 
 pub async fn summary(app: &App, root: &Path, prompt: &str) -> Result<String> {
-    let model: String = sqlx::query_scalar("SELECT wip FROM model_settings")
+    let mid = root
+        .file_name()
+        .and_then(|s| s.to_str())
+        .context("Missing mission directory")?;
+    let secrets = super::secrets::environment(app, mid, None).await?;
+    small_model(app, root, prompt, secrets).await
+}
+
+pub async fn small_model(
+    app: &App,
+    root: &Path,
+    prompt: &str,
+    variables: Vec<(String, String)>,
+) -> Result<String> {
+    let model: String = sqlx::query_scalar("SELECT small_model FROM model_settings")
         .fetch_one(&app.db)
         .await?;
     let home = tempfile::TempDir::new_in(&app.root)?;
     let lease = app.provider.prepare(app, home.path(), false)?;
     let mut env = environment()?;
-    env.extend(
-        super::secrets::environment(
-            app,
-            root.file_name()
-                .and_then(|s| s.to_str())
-                .context("Missing mission directory")?,
-            None,
-        )
-        .await?,
-    );
+    env.extend(variables);
     env.extend(lease.env.clone());
     let args = [
         "exec",
@@ -580,10 +585,12 @@ async fn conversation(
                 match opt(&v,"method"){
                     "account/chatgptAuthTokens/refresh"=>w.refresh(&v).await?,
                     "item/agentMessage/delta"=>{partial.push_str(opt(p,"delta"));dirty=true;}
-                    "item/completed" if p["item"]["type"]=="contextCompaction"=>{chat::record_work(app,rid,"Context compacted",opt(&p["item"],"id")).await?;}
+                    "thread/compacted"|"item/completed" if v["method"]=="thread/compacted" || p["item"]["type"]=="contextCompaction"=>{
+                        chat::record_work(app,rid,"Context compacted",&format!("compaction:{turn}"),"event").await?;
+                    }
                     "item/completed" if p["item"]["type"]=="agentMessage"=>{
                         let item=&p["item"];let text=opt(item,"text");
-                        if !text.is_empty(){chat::record_work(app,rid,text,opt(item,"id")).await?;final_text=text.into();partial.push('\n');dirty=true;}
+                        if !text.is_empty(){chat::record_work(app,rid,text,opt(item,"id"),"agent").await?;final_text=text.into();partial.push('\n');dirty=true;}
                         if item["questions"].is_array(){question(app,rid,Value::Null,item["questions"].clone(),false,opt(item,"id")).await?;}
                     }
                     "session/update" if p["update"]["sessionUpdate"]=="agent_message_chunk"=>{partial.push_str(opt(&p["update"]["content"],"text"));dirty=true;}
@@ -630,7 +637,7 @@ async fn conversation(
     )
     .await?;
     if acp {
-        chat::record_work(app, rid, &final_text, &format!("acp:{trigger}")).await?;
+        chat::record_work(app, rid, &final_text, &format!("acp:{trigger}"), "agent").await?;
     }
     if final_text.is_empty() {
         final_text = partial.trim().to_owned();
