@@ -6,14 +6,15 @@ pub async fn unique_title(
     tx: &mut Transaction<'_, Postgres>,
     mid: &str,
     title: &str,
+    except: Option<&str>,
 ) -> Result<String> {
     sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
         .bind(mid)
         .execute(&mut **tx)
         .await?;
     let names: Vec<String> =
-        sqlx::query_scalar("SELECT lower(title) FROM threads WHERE mission=$1 AND kind!='working'")
-            .bind(mid)
+        sqlx::query_scalar("SELECT lower(title) FROM threads WHERE mission=$1 AND kind!='working' AND id IS DISTINCT FROM $2")
+            .bind(mid).bind(except)
             .fetch_all(&mut **tx)
             .await?;
     if !names.contains(&title.to_lowercase()) {
@@ -40,7 +41,7 @@ pub async fn rename(app: &App, tid: &str, mid: &str, title: &str) -> Result<()> 
         .execute(&mut *tx)
         .await?;
     if sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM threads WHERE mission=$1 AND id<>$2 AND kind!='working' AND lower(title)=lower($3))").bind(mid).bind(tid).bind(title).fetch_one(&mut *tx).await? { bail!("That title is already in use"); }
-    sqlx::query("UPDATE threads SET title=$2,auto_title=false WHERE id=$1")
+    sqlx::query("UPDATE threads SET title=$2,auto_title=false,native_titled=true WHERE id=$1")
         .bind(tid)
         .bind(title)
         .execute(&mut *tx)
@@ -91,19 +92,17 @@ pub async fn create(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> 
         "New chat".into()
     };
     let title = if let Some(name) = supplied {
-        if unique_title(&mut tx, &mid, name).await? != name {
+        if unique_title(&mut tx, &mid, name, None).await? != name {
             bail!("That title is already in use")
         }
         name.to_owned()
     } else {
-        unique_title(&mut tx, &mid, &base).await?
+        unique_title(&mut tx, &mid, &base, None).await?
     };
-    let seed = if let Some(t) = &source {
-        sqlx::query_scalar::<_,Option<String>>("SELECT string_agg(author||E'\\n'||body,E'\\n\\n' ORDER BY id) FROM messages WHERE thread=$1 AND NOT silent AND source!='event' AND ($2::bigint IS NULL OR id<=$2)").bind(field(t,"id")?).bind(d["message"].as_i64()).fetch_one(&mut *tx).await?
-    } else {
-        None
-    };
-    sqlx::query("INSERT INTO threads(id,mission,title,kind,creator,ephemeral,seed,auto_title) VALUES($1,$2,$3,'hosted',$4,$5,$6,$7)").bind(&tid).bind(&mid).bind(title).bind(&a.uid).bind(side).bind(seed).bind(supplied.is_none() && source.is_none() && m["kind"]=="workspace").execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO threads(id,mission,title,kind,creator,ephemeral,auto_title) VALUES($1,$2,$3,'hosted',$4,$5,$6)").bind(&tid).bind(&mid).bind(title).bind(&a.uid).bind(side).bind(supplied.is_none() && source.is_none() && m["kind"]=="workspace").execute(&mut *tx).await?;
+    if let Some(source) = source.as_ref() {
+        sqlx::query("INSERT INTO messages(thread,author,actor,source,body,created,links,commits) SELECT $1,author,actor,source,body,created,links,commits FROM messages WHERE thread=$2 AND NOT silent AND ($3::bigint IS NULL OR id<=$3) ORDER BY id").bind(&tid).bind(field(source,"id")?).bind(d["message"].as_i64()).execute(&mut *tx).await?;
+    }
     sqlx::query("INSERT INTO participants VALUES($1,$2)")
         .bind(&tid)
         .bind(&a.uid)
@@ -142,7 +141,7 @@ pub async fn create(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> 
             let dest = app.root.join("sessions").join(&session);
             tokio::fs::create_dir_all(&dest).await?;
             tokio::fs::copy(path, dest.join("fork.jsonl")).await?;
-            sqlx::query("INSERT INTO sessions(id,thread,agent,model,effort,fork_path) VALUES($1,$2,$3,$4,$5,'fork.jsonl')").bind(&session).bind(&tid).bind(snapshot.get::<&str,_>("agent")).bind(snapshot.get::<Option<&str>,_>("model")).bind(snapshot.get::<Option<&str>,_>("effort")).execute(&mut *tx).await?;
+            sqlx::query("INSERT INTO sessions(id,thread,agent,model,effort,fork_path,fork_through) VALUES($1,$2,$3,$4,$5,'fork.jsonl',(SELECT coalesce(max(id),0) FROM messages WHERE thread=$2))").bind(&session).bind(&tid).bind(snapshot.get::<&str,_>("agent")).bind(snapshot.get::<Option<&str>,_>("model")).bind(snapshot.get::<Option<&str>,_>("effort")).execute(&mut *tx).await?;
         }
     }
     if side && let Some(issuer) = a.run.as_ref().or(a.job.as_ref()) {
@@ -192,7 +191,7 @@ pub async fn title(app: &App, tid: &str, mid: &str, body: &str) -> Result<()> {
         };
         let title = title.chars().take(100).collect::<String>();
         let mut tx = app.db.begin().await?;
-        if unique_title(&mut tx, mid, &title).await? != title {
+        if unique_title(&mut tx, mid, &title, Some(tid)).await? != title {
             request = format!(
                 "{prompt}\nDo not use {title:?}. That title is taken. Rephrase it minimally."
             );

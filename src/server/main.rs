@@ -77,7 +77,7 @@ impl IntoResponse for Error {
         let msg = self.0.to_string();
         let status = match msg.as_str() {
             "Sign in required" => StatusCode::UNAUTHORIZED,
-            "Access denied" => StatusCode::FORBIDDEN,
+            _ if msg.starts_with("Access denied") => StatusCode::FORBIDDEN,
             "Not found" => StatusCode::NOT_FOUND,
             _ if self.0.downcast_ref::<sqlx::Error>().is_some() => StatusCode::CONFLICT,
             _ => StatusCode::BAD_REQUEST,
@@ -126,7 +126,9 @@ async fn execute(db: &PgPool, sql: &str, args: &[&str]) -> Result<()> {
 }
 
 fn admin(a: &Actor) -> Result<()> {
-    if !(a.owner || a.admin) || (a.routine.is_some() && a.scope.is_none()) {
+    if !(a.owner || a.admin)
+        || (a.job.is_some() && a.scope.as_ref().is_none_or(|s| s.origin.is_empty()))
+    {
         bail!("Access denied");
     }
     Ok(())
@@ -167,16 +169,16 @@ async fn thread(app: &App, a: &Actor, data: &Value, write: bool) -> Result<Value
     let row = if raw.starts_with("th_") {
         one(
             &app.db,
-            "SELECT (to_jsonb(t)-'seed')||jsonb_build_object('surface',m.kind,'private',m.private,'fixed_agent',m.agent) FROM threads t JOIN missions m ON m.id=t.mission WHERE t.id=$1",
+            "SELECT to_jsonb(t)||jsonb_build_object('surface',m.kind,'private',m.private,'fixed_agent',m.agent) FROM threads t JOIN missions m ON m.id=t.mission WHERE t.id=$1",
             &[raw],
         )
         .await?
     } else if let Some((mid, title)) = raw.split_once(':') {
-        one(&app.db,"SELECT (to_jsonb(t)-'seed')||jsonb_build_object('surface',m.kind,'private',m.private,'fixed_agent',m.agent) FROM threads t JOIN missions m ON m.id=t.mission WHERE mission=$1 AND lower(t.title)=lower($2) ORDER BY t.created LIMIT 1",&[mid,title]).await?
+        one(&app.db,"SELECT to_jsonb(t)||jsonb_build_object('surface',m.kind,'private',m.private,'fixed_agent',m.agent) FROM threads t JOIN missions m ON m.id=t.mission WHERE mission=$1 AND lower(t.title)=lower($2) ORDER BY t.created LIMIT 1",&[mid,title]).await?
     } else {
         one(
             &app.db,
-            "SELECT (to_jsonb(t)-'seed')||jsonb_build_object('surface',m.kind,'private',m.private,'fixed_agent',m.agent) FROM threads t JOIN missions m ON m.id=t.mission WHERE mission=$1 AND t.kind='main'",
+            "SELECT to_jsonb(t)||jsonb_build_object('surface',m.kind,'private',m.private,'fixed_agent',m.agent) FROM threads t JOIN missions m ON m.id=t.mission WHERE mission=$1 AND t.kind='main'",
             &[raw],
         )
         .await?

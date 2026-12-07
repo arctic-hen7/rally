@@ -97,13 +97,8 @@ pub fn capture(adapter: &str) -> Result<()> {
             .unwrap_or_else(|| timestamp.to_string())
     });
     let key = digest(&format!("{session}|{turn}|{role}|{text}"));
-    let title = if let Some(native) = d["session_title"]
-        .as_str()
-        .or(d["thread_name"].as_str())
-        .filter(|s| !s.trim().is_empty())
-    {
-        native.chars().take(100).collect()
-    } else if role == "user" {
+    let native_title = native_title(adapter, &d, session);
+    let title = if role == "user" {
         text.lines()
             .next()
             .unwrap_or(adapter)
@@ -113,7 +108,7 @@ pub fn capture(adapter: &str) -> Result<()> {
     } else {
         format!("{adapter} session")
     };
-    let payload = json!({"mission":mid,"source":adapter,"session":session,"title":title,"role":role,"body":text,"key":key,"server":url,"commits":workspace::commits(cwd,&url,&mid)?});
+    let payload = json!({"mission":mid,"source":adapter,"session":session,"title":title,"native_title":native_title,"role":role,"body":text,"key":key,"server":url,"commits":workspace::commits(cwd,&url,&mid)?});
     write_json(
         &dir.join(format!("{timestamp:032}-{}.json", id("e"))),
         &payload,
@@ -126,6 +121,44 @@ pub fn capture(adapter: &str) -> Result<()> {
         .spawn()?;
     Ok(())
 }
+fn native_title(adapter: &str, event: &Value, session: &str) -> Option<String> {
+    use std::io::{BufRead, BufReader};
+    if let Some(title) = event["session_title"]
+        .as_str()
+        .or(event["thread_name"].as_str())
+    {
+        return Some(title.to_owned());
+    }
+    let path = if adapter == "codex" {
+        settings(adapter)
+            .ok()?
+            .parent()?
+            .join("session_index.jsonl")
+    } else {
+        PathBuf::from(event["transcript_path"].as_str()?)
+    };
+    let mut title = None;
+    for line in BufReader::new(fs::File::open(path).ok()?)
+        .lines()
+        .map_while(Result::ok)
+    {
+        let Ok(row) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        let found = if adapter == "codex" && row["id"] == session {
+            row["thread_name"].as_str()
+        } else if adapter == "claude" && row["sessionId"] == session {
+            row["customTitle"].as_str().or(row["aiTitle"].as_str())
+        } else {
+            None
+        };
+        if let Some(name) = found {
+            title = Some(name.chars().take(100).collect());
+        }
+    }
+    title
+}
+
 fn last_reply(d: &Value, adapter: &str) -> Result<String> {
     if let Some(s) = d["last_assistant_message"].as_str() {
         return Ok(s.into());

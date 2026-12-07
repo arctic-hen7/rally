@@ -34,7 +34,7 @@ macro_rules! role {
 const ROLES: &[Role] = &[
     role!("reader","Reader", Mission=>["mission.list","mission.show","thread.list","run.list"], Conversation=>["thread.show","read"], Run=>["run.show"], Search=>["search"]),
     role!("participant","Participant", Conversation=>["post","dispatch","thread.fork","thread.side"], Mission=>["thread.create"]),
-    role!("coordinator","Coordinator", Run=>["run.steer","run.stop","run.answer"], Conversation=>["thread.model","loop.continue"]),
+    role!("coordinator","Coordinator", Run=>["run.steer","run.stop","run.answer"], Conversation=>["thread.model"]),
     role!("mission-manager","Mission manager", Organisation=>["mission.create"], Mission=>["mission.update","mission.fork","member.list","member.add","member.remove","repo.add","repo.attach","repo.dismiss","repo.remove"], Conversation=>["thread.rename"],Attachment=>["skill.attach","skill.detach"]),
     role!("repository-operator","Repository operator",Mission=>["repo.list","repo.requests","repo.sync","repo.wip","repo.push","repo.return","repo.takeover","repo.withdraw"],Organisation=>["routing.resolve"]),
     role!("editor","Agent and skill editor", Organisation=>["agent.list","agent.create","skill.list","skill.create","skill.import"], Agent=>["agent.show","agent.update"], OwnAgent=>["instructions.read","instructions.update"], Skill=>["skill.show","skill.edit","skill.reconnect"], Mission=>["skill.bundle"], Attachment=>["resource.privacy"]),
@@ -44,6 +44,7 @@ const ROLES: &[Role] = &[
     role!("administrator","Organisation administrator", Organisation=>["models.settings","people.list","group.list","group.create","group.add","group.remove","topic.list","topic.create","status.list","status.create","status.update","status.remove","routing.list","routing.create","routing.update","routing.remove","account.role"]),
 ];
 const HUMAN_ONLY: &[&str] = &[
+    "loop.continue",
     "access.grant",
     "access.revoke",
     "access.grants",
@@ -170,10 +171,10 @@ pub async fn load(app: &App, a: &Actor, pat: Option<Value>) -> Result<Option<Sco
         }));
     }
     let origin = if let Some(run) = &a.run {
-        sqlx::query("SELECT s.thread,s.agent,m.kind,m.id AS mission,r.ceiling FROM runs r JOIN sessions s ON s.id=r.session JOIN threads t ON t.id=s.thread JOIN missions m ON m.id=t.mission WHERE r.id=$1")
+        sqlx::query("SELECT s.thread,s.agent,m.kind,m.id AS mission,r.ceiling,r.routine_dispatch FROM runs r JOIN sessions s ON s.id=r.session JOIN threads t ON t.id=s.thread JOIN missions m ON m.id=t.mission WHERE r.id=$1")
             .bind(run).fetch_optional(&app.db).await?
     } else if let Some(job) = &a.job {
-        sqlx::query("SELECT j.origin AS thread,m.agent,m.kind,m.id AS mission,j.policy AS ceiling FROM jobs j JOIN threads t ON t.id=j.origin JOIN missions m ON m.id=t.mission WHERE j.id=$1").bind(job).fetch_optional(&app.db).await?
+        sqlx::query("SELECT j.origin AS thread,m.agent,m.kind,m.id AS mission,j.policy AS ceiling,false AS routine_dispatch FROM jobs j JOIN threads t ON t.id=j.origin JOIN missions m ON m.id=t.mission WHERE j.id=$1").bind(job).fetch_optional(&app.db).await?
     } else {
         None
     };
@@ -260,7 +261,12 @@ pub async fn load(app: &App, a: &Actor, pat: Option<Value>) -> Result<Option<Sco
     if a.job.is_some() {
         grants = ceiling.clone().unwrap_or_default();
     } else if let Some(limits) = &ceiling {
-        grants.extend(limits.iter().filter(|g| g.delegable).cloned());
+        grants.extend(
+            limits
+                .iter()
+                .filter(|g| g.delegable || r.get::<bool, _>("routine_dispatch"))
+                .cloned(),
+        );
     }
     // Each temporary conversation gives its creating credential authority to use that conversation
     if let Some(issuer) = a.run.as_ref().or(a.job.as_ref()) {
@@ -378,6 +384,9 @@ pub async fn authorize(app: &App, a: &Actor, op: &str, d: &Value) -> Result<()> 
     }
     if op == "post" && d["steer"] == true {
         require(app, a, "run.steer", &target).await?;
+    }
+    if op == "agent.update" && a.run.is_some() && d.get("instructions").is_some() {
+        bail!("Use rally instructions read, then rally instructions update with the revision");
     }
     if op == "repo.wip" && d["fork"] == true {
         require(app, a, "repo.push", &target).await?;
@@ -561,6 +570,7 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
                 )
                 .await?;
                 recipient = field_run(&result)?.into();
+                sqlx::query("UPDATE runs next SET ceiling=prev.ceiling,readers=prev.readers,grants=prev.grants,root_event=prev.root_event,routine_dispatch=prev.routine_dispatch FROM runs prev WHERE next.id=$1 AND prev.id=$2").bind(&recipient).bind(rid).execute(&mut *tx).await?;
             }
         }
         if decision != "deny" {
@@ -629,7 +639,7 @@ pub async fn job_policy(
         return Ok(None);
     };
     let (tid, _) = canonical(app, origin).await?;
-    let grants = if let Some(request) = d.get("policy") {
+    let mut grants = if let Some(request) = d.get("policy") {
         serde_json::from_value::<Vec<Grant>>(request.clone())?
     } else {
         vec![Grant::new(
@@ -638,6 +648,12 @@ pub async fn job_policy(
             false,
         )]
     };
+    for grant in &mut grants {
+        if grant.actions.iter().any(|action| rule(action).is_none()) {
+            bail!("Unknown or non-delegable permission");
+        }
+        grant.target = validate_target(app, a, &grant.target).await?.0;
+    }
     if let Some(scope) = &a.scope {
         let effective = scope.effective(app).await?;
         for grant in &grants {

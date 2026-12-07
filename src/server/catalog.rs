@@ -85,7 +85,7 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
             m["repos"]=rows(db,"SELECT to_jsonb(r) FROM repo_details r WHERE mission=$1 AND NOT read_only ORDER BY name",&[&mid]).await?;
             m["read_only_repos"]=rows(db,"SELECT to_jsonb(r) FROM repo_details r WHERE mission=$1 AND read_only ORDER BY remote",&[&mid]).await?;
             m["git_requests"]=routing::pending(app,&mid).await?;
-            m["threads"]=rows(db,"SELECT to_jsonb(t)-'seed' FROM threads t WHERE mission=$1 AND NOT ephemeral AND NOT archived AND (kind!='working' OR EXISTS(SELECT 1 FROM missions m WHERE m.id=$1 AND m.kind='mission')) ORDER BY (kind='main') DESC,created DESC",&[&mid]).await?;
+            m["threads"]=rows(db,"SELECT to_jsonb(t) FROM threads t WHERE mission=$1 AND NOT ephemeral AND NOT archived AND (kind!='working' OR EXISTS(SELECT 1 FROM missions m WHERE m.id=$1 AND m.kind='mission')) ORDER BY (kind='main') DESC,created DESC",&[&mid]).await?;
             Ok(m)
         }
         "people.list"=>rows(db,"SELECT jsonb_build_object('id',id,'name',name,'kind',kind,'owner',owner,'admin',admin) FROM people ORDER BY name",&[]).await,

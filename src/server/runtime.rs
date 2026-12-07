@@ -160,7 +160,7 @@ pub async fn supervise(app: App) -> Result<()> {
 }
 
 async fn drive(app: &App, rid: &str, token: &str, resuming: bool) -> Result<()> {
-    let r=one(&app.db,"SELECT to_jsonb(r)||jsonb_build_object('native',s.native,'thread',s.thread,'agent',s.agent,'mission',t.mission,'seed',t.seed,'through',s.through_id,'fork_path',s.fork_path,'surface',m.kind) FROM runs r JOIN sessions s ON s.id=r.session JOIN threads t ON t.id=s.thread JOIN missions m ON m.id=t.mission WHERE r.id=$1",&[rid]).await?;
+    let r=one(&app.db,"SELECT to_jsonb(r)||jsonb_build_object('native',s.native,'thread',s.thread,'agent',s.agent,'mission',t.mission,'fork_path',s.fork_path,'surface',m.kind) FROM runs r JOIN sessions s ON s.id=r.session JOIN threads t ON t.id=s.thread JOIN missions m ON m.id=t.mission WHERE r.id=$1",&[rid]).await?;
     let mid = field(&r, "mission")?;
     let root = git::workspace(app, mid);
     tokio::fs::create_dir_all(&root).await?;
@@ -476,12 +476,7 @@ async fn conversation(
             return Ok(("done", last.to_owned()));
         }
     }
-    execute(
-        &app.db,
-        "UPDATE sessions SET native=$2 WHERE id=$1",
-        &[session, &native_id],
-    )
-    .await?;
+    sqlx::query("UPDATE sessions SET native=$2,through_id=CASE WHEN $3 THEN greatest(through_id,fork_through) ELSE through_id END WHERE id=$1").bind(session).bind(&native_id).bind(forked).execute(&app.db).await?;
     let trigger = r["next_input"]
         .as_i64()
         .or(r["trigger"].as_i64())
@@ -491,11 +486,7 @@ async fn conversation(
         .fetch_one(&app.db)
         .await?;
     let unseen=sqlx::query("SELECT m.id,m.author,m.body FROM messages m JOIN sessions s ON s.thread=m.thread WHERE s.id=$1 AND NOT m.silent AND m.source!='event' AND m.id>s.through_id AND m.id<$2 AND NOT(m.id=ANY(s.delivered)) ORDER BY m.id").bind(session).bind(trigger).fetch_all(&app.db).await?;
-    let mut history = if r["through"] == 0 && !forked {
-        opt(r, "seed").to_string()
-    } else {
-        String::new()
-    };
+    let mut history = String::new();
     let mut delivered = vec![trigger];
     for m in unseen {
         history += &format!(
@@ -566,13 +557,19 @@ async fn conversation(
     let mut final_text = String::new();
     let mut tick = tokio::time::interval(Duration::from_millis(180));
     let mut dirty = false;
+    let mut completed_steers = std::collections::HashSet::new();
     let mut steering = std::collections::HashMap::<i64, i64>::new();
     loop {
         tokio::select! {
             msg=w.read()=>{
                 let v=msg?;let p=&v["params"];
                 if let Some(request)=v["id"].as_i64().and_then(|i|steering.remove(&i)){
-                    if let Some(e)=v.get("error"){bail!("Steering failed: {e}");}
+                    if let Some(e)=v.get("error"){
+                        // The native turn may already have ended. Finish delivers the pending input on the next turn
+                        eprintln!("Harness declined steering for {rid}: {e}");
+                        completed_steers.insert(request);
+                        continue;
+                    }
                     sqlx::query("UPDATE run_inputs SET sent=true WHERE message=$1 AND run=$2").bind(request).bind(rid).execute(&app.db).await?;
                     sqlx::query("UPDATE sessions SET delivered=array_append(delivered,$2) WHERE id=$1").bind(session).bind(request).execute(&app.db).await?;
                 }
@@ -611,7 +608,7 @@ async fn conversation(
                 let state:String=sqlx::query_scalar("SELECT status FROM runs WHERE id=$1").bind(rid).fetch_one(&app.db).await?;
                 if state=="stopping"{return Ok(("stopped", String::new()));}
                 for input in sqlx::query("SELECT m.id,m.author,m.body,m.native_reply FROM run_inputs i JOIN messages m ON m.id=i.message WHERE i.run=$1 AND NOT i.sent ORDER BY i.id").bind(rid).fetch_all(&app.db).await?{
-                    let id:i64=input.get("id");if steering.values().any(|v|*v==id){continue;}
+                    let id:i64=input.get("id");if completed_steers.contains(&id) || steering.values().any(|v|*v==id){continue;}
                     let text=format!("{} steers: {}",input.get::<String,_>("author"),input_text(&input));
                     let key=steer(w,acp,&native_id,&turn,&text).await?;
                     steering.insert(key,id);

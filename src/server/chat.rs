@@ -311,9 +311,9 @@ pub(super) async fn dispatch(
                 Some(scope) => Some(json!(scope.effective(app).await?)),
                 None => None,
             };
-            sqlx::query("INSERT INTO runs(id,session,dispatcher,trigger,status,readers,grants,model,effort,instructions,working_thread,root_event,ceiling)
-                SELECT $1,$2,$3,$4,$9,$7::text[],$5,coalesce(s.model,b.model),coalesce(s.effort,b.effort),a.instructions,$8,$10,$11 FROM agents a JOIN agent_bindings b ON b.agent=a.id JOIN sessions s ON s.id=$2 WHERE a.id=$6 AND b.mission=$12")
-                .bind(&r).bind(&session).bind(&a.uid).bind(msg).bind(grants).bind(&aid).bind(readers).bind(&work).bind(if active.is_some(){"waiting"}else{"queued"}).bind(root).bind(ceiling).bind(mid).execute(&mut **tx).await?;
+            sqlx::query("INSERT INTO runs(id,session,dispatcher,trigger,status,readers,grants,model,effort,instructions,working_thread,root_event,ceiling,routine_dispatch)
+                SELECT $1,$2,$3,$4,$9,$7::text[],$5,coalesce(s.model,b.model),coalesce(s.effort,b.effort),a.instructions,$8,$10,$11,$13 FROM agents a JOIN agent_bindings b ON b.agent=a.id JOIN sessions s ON s.id=$2 WHERE a.id=$6 AND b.mission=$12")
+                .bind(&r).bind(&session).bind(&a.uid).bind(msg).bind(grants).bind(&aid).bind(readers).bind(&work).bind(if active.is_some(){"waiting"}else{"queued"}).bind(root).bind(ceiling).bind(mid).bind(a.job.is_some()).execute(&mut **tx).await?;
             r
         };
         runs.push(rid);
@@ -332,7 +332,8 @@ pub async fn record_work(app: &App, rid: &str, body: &str, key: &str) -> Result<
 async fn steer_side(app: &App, a: &Actor, rid: &str, d: &Value) -> Result<Value> {
     personal(a)?;
     let mut tx = app.db.begin().await?;
-    let row=sqlx::query("SELECT r.working_thread,t.mission FROM runs r JOIN sessions s ON s.id=r.session JOIN threads t ON t.id=s.thread WHERE r.id=$1 AND r.status IN ('queued','working','interrupted','continuing') AND can_chat($2,s.thread) FOR UPDATE OF r").bind(rid).bind(&a.uid).fetch_optional(&mut *tx).await?.ok_or_else(||anyhow::anyhow!("Run ended or inaccessible"))?;
+    let row=sqlx::query("SELECT r.working_thread,t.mission,s.thread FROM runs r JOIN sessions s ON s.id=r.session JOIN threads t ON t.id=s.thread WHERE r.id=$1 AND r.status IN ('queued','working','interrupted','continuing') AND can_chat($2,s.thread) FOR UPDATE OF r").bind(rid).bind(&a.uid).fetch_optional(&mut *tx).await?.ok_or_else(||anyhow::anyhow!("Run ended or inaccessible"))?;
+    policy::require(app, a, "run.steer", row.get("thread")).await?;
     let tid: Option<String> = row.get("working_thread");
     let tid = tid.ok_or_else(|| anyhow::anyhow!("Run has no working conversation"))?;
     let mut grants = json!({});
@@ -566,6 +567,10 @@ async fn capture(app: &App, a: &Actor, d: &Value) -> Result<Value> {
     let source = field(d, "source")?;
     let ext = format!("{}:{source}:{}", a.uid, field(d, "session")?);
     let mut tx = app.db.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
+        .bind(&mid)
+        .execute(&mut *tx)
+        .await?;
     let existing: Option<String> =
         sqlx::query_scalar("SELECT title FROM threads WHERE mission=$1 AND external_key=$2")
             .bind(&mid)
@@ -575,11 +580,38 @@ async fn capture(app: &App, a: &Actor, d: &Value) -> Result<Value> {
     let title = match existing {
         Some(title) => title,
         None => {
-            conversations::unique_title(&mut tx, &mid, d["title"].as_str().unwrap_or(source))
-                .await?
+            conversations::unique_title(
+                &mut tx,
+                &mid,
+                d["native_title"]
+                    .as_str()
+                    .or(d["title"].as_str())
+                    .unwrap_or(source),
+                None,
+            )
+            .await?
         }
     };
     let tid:String=sqlx::query_scalar("INSERT INTO threads(id,mission,title,kind,external_key,creator) VALUES($1,$2,$3,'external',$4,$5) ON CONFLICT(mission,external_key) DO UPDATE SET external_key=excluded.external_key RETURNING id").bind(id("th")).bind(&mid).bind(title).bind(ext).bind(&a.uid).fetch_one(&mut *tx).await?;
+    if let Some(title) = d["native_title"].as_str().filter(|s| !s.trim().is_empty()) {
+        let old: Option<String> =
+            sqlx::query_scalar("SELECT title FROM threads WHERE id=$1 AND NOT native_titled")
+                .bind(&tid)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if let Some(old) = old {
+            let title = if old.eq_ignore_ascii_case(title) {
+                title.into()
+            } else {
+                conversations::unique_title(&mut tx, &mid, title, Some(&tid)).await?
+            };
+            sqlx::query("UPDATE threads SET native_titled=true,title=$2 WHERE id=$1")
+                .bind(&tid)
+                .bind(title)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
     let who = if d["role"] == "user" { &a.name } else { source };
     let n = message(
         &mut tx,
@@ -621,7 +653,7 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
         "capture" => capture(app, a, d).await,
         "thread.list" => {
             let mid = mission(app, a, field(d, "mission")?, false).await?;
-            rows(db,"SELECT to_jsonb(t)-'seed' FROM threads t WHERE mission=$1 AND (kind!='working' OR EXISTS(SELECT 1 FROM missions WHERE id=$1 AND kind='mission')) AND NOT ephemeral AND NOT archived ORDER BY (kind='main') DESC,created DESC",&[&mid]).await
+            rows(db,"SELECT to_jsonb(t) FROM threads t WHERE mission=$1 AND (kind!='working' OR EXISTS(SELECT 1 FROM missions WHERE id=$1 AND kind='mission')) AND NOT ephemeral AND NOT archived ORDER BY (kind='main') DESC,created DESC",&[&mid]).await
         }
         "thread.create" | "thread.fork" | "thread.side" => {
             conversations::create(app, a, op, d).await
