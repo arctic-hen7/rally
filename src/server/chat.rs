@@ -333,7 +333,6 @@ pub async fn record_work(app: &App, rid: &str, body: &str, key: &str, source: &s
 }
 
 async fn steer_side(app: &App, a: &Actor, rid: &str, d: &Value) -> Result<Value> {
-    personal(a)?;
     let mut tx = app.db.begin().await?;
     let row=sqlx::query("SELECT r.working_thread,t.mission,s.thread FROM runs r JOIN sessions s ON s.id=r.session JOIN threads t ON t.id=s.thread WHERE r.id=$1 AND r.status IN ('queued','working','interrupted','continuing') AND can_chat($2,s.thread) FOR UPDATE OF r").bind(rid).bind(&a.uid).fetch_optional(&mut *tx).await?.ok_or_else(||anyhow::anyhow!("Run ended or inaccessible"))?;
     policy::require(app, a, "run.steer", row.get("thread")).await?;
@@ -570,8 +569,7 @@ async fn answer_question(app: &App, a: &Actor, run: &Value, d: &Value) -> Result
 }
 
 async fn capture(app: &App, a: &Actor, d: &Value) -> Result<Value> {
-    personal(a)?;
-    let mid = mission(app, a, field(d, "mission")?, true).await?;
+    let mid = mission(app, a, field(d, "mission")?).await?;
     if sqlx::query_scalar::<_, bool>("SELECT kind='bot' FROM missions WHERE id=$1")
         .bind(&mid)
         .fetch_one(&app.db)
@@ -667,7 +665,7 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
         "post" => post(app, a, d).await,
         "capture" => capture(app, a, d).await,
         "thread.list" => {
-            let mid = mission(app, a, field(d, "mission")?, false).await?;
+            let mid = mission(app, a, field(d, "mission")?).await?;
             rows(db,"SELECT to_jsonb(t) FROM threads t WHERE mission=$1 AND (kind!='working' OR EXISTS(SELECT 1 FROM missions WHERE id=$1 AND kind='mission')) AND NOT ephemeral AND NOT archived ORDER BY (kind='main') DESC,created DESC",&[&mid]).await
         }
         "thread.create" | "thread.fork" | "thread.side" => {
@@ -676,7 +674,6 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
         "thread.model" => conversations::model(app, a, d).await,
         "loop.continue" => conversations::release(app, a, d).await,
         "thread.rename" | "thread.subscribe" | "thread.seen" => {
-            personal(a)?;
             let t = thread(app, a, d, op == "thread.rename").await?;
             let tid = field(&t, "id")?;
             match op {
@@ -715,7 +712,7 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
             let people=rows(db,"SELECT jsonb_build_object('id',p.principal,'name',coalesce(u.name,a.name,r.name),'model',coalesce(s.model,b.model),'effort',coalesce(s.effort,b.effort)) FROM participants p JOIN threads t ON t.id=p.thread LEFT JOIN people u ON u.id=principal LEFT JOIN agents a ON a.id=principal LEFT JOIN routines r ON r.id=principal LEFT JOIN agent_bindings b ON b.agent=p.principal AND b.mission=t.mission LEFT JOIN sessions s ON s.thread=p.thread AND s.agent=p.principal WHERE p.thread=$1",&[tid]).await?;
             let runs:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',r.id,'trigger',r.trigger,'status',r.status,'updated',r.updated,'started',r.started,'agent',s.agent,'name',a.name,'error',r.error,'has_questions',EXISTS(SELECT 1 FROM questions q WHERE q.run=r.id AND q.answer IS NULL)) FROM runs r JOIN sessions s ON s.id=r.session JOIN agents a ON a.id=s.agent WHERE s.thread=$1 AND (r.trigger=ANY($2) OR r.status IN ('queued','working','waiting','continuing','interrupted','stopping') OR r.id IN (SELECT origin_key FROM messages WHERE thread=$1 AND id=ANY($2)) OR ($3::boolean AND r.trigger IN (SELECT id FROM messages WHERE thread=$1 AND silent))) ORDER BY r.created DESC").bind(tid).bind(&ids).bind(limit.is_none()).fetch_all(db).await?;
             let requests=rows(db,"SELECT to_jsonb(q)||jsonb_build_object('agent',a.name,'dispatcher',r.dispatcher) FROM access_requests q JOIN runs r ON r.id=q.run JOIN sessions s ON s.id=r.session JOIN agents a ON a.id=s.agent WHERE s.thread=$1 AND q.decision IS NULL ORDER BY q.created",&[tid]).await?;
-            let held:Option<i64>=sqlx::query_scalar("SELECT message FROM held_dispatches WHERE message=(SELECT max(id) FROM messages WHERE thread=$1 AND NOT silent) LIMIT 1").bind(tid).fetch_optional(db).await?;
+            let held:Option<i64>=sqlx::query_scalar("SELECT message FROM held_dispatches WHERE message=(SELECT max(id) FROM messages WHERE thread=$1) LIMIT 1").bind(tid).fetch_optional(db).await?;
             let mode: Option<String> =
                 sqlx::query_scalar("SELECT mode FROM subscriptions WHERE thread=$1 AND person=$2")
                     .bind(tid)
@@ -727,16 +724,13 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
             )
         }
         "run.list" => {
-            let mid = mission(app, a, field(d, "mission")?, false).await?;
+            let mid = mission(app, a, field(d, "mission")?).await?;
             rows(db,"SELECT to_jsonb(v) FROM (SELECT r.id,r.status,s.thread,s.agent,a.name,r.trigger,r.created FROM runs r JOIN sessions s ON s.id=r.session JOIN threads t ON t.id=s.thread JOIN agents a ON a.id=s.agent WHERE t.mission=$1 AND NOT t.ephemeral ORDER BY r.created DESC) v",&[&mid]).await
         }
         "run.show" | "run.stop" | "run.steer" | "run.answer" => {
             let rid = field(d, "run")?;
             let mut r=one(db,"SELECT (to_jsonb(r)-'token_digest'-'readers'-'grants'-'instructions'-'ceiling')||jsonb_build_object('thread',s.thread,'agent',s.agent,'name',a.name,'mission',t.mission,'final',(SELECT body FROM messages WHERE thread=s.thread AND origin_key=r.id)) FROM runs r JOIN sessions s ON s.id=r.session JOIN threads t ON t.id=s.thread JOIN agents a ON a.id=s.agent WHERE r.id=$1",&[rid]).await?;
             thread(app, a, &json!({"thread":r["thread"]}), op != "run.show").await?;
-            if op != "run.show" {
-                personal(a)?;
-            }
             if op == "run.stop" {
                 let mut tx = db.begin().await?;
                 lock_run_thread(&mut tx, rid).await?;

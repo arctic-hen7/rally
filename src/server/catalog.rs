@@ -15,13 +15,12 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
     match op {
         "topic.list"=>rows(db,"SELECT jsonb_build_object('slug',slug,'name',name) FROM topics ORDER BY name",&[]).await,
         "topic.create"=>{
-            personal(a)?;let s=slug(field(d,"slug")?)?.to_lowercase();
+            let s=slug(field(d,"slug")?)?.to_lowercase();
             execute(db,"INSERT INTO topics(slug,name) VALUES($1,$2)",&[&s,field(d,"name")?]).await?;
             Ok(json!({"slug":s}))
         }
         "mission.create"|"mission.fork"=>{
-            personal(a)?;
-            let from=if op=="mission.fork"{Some(mission(app,a,field(d,"mission")?,false).await?)}else{None};
+            let from=if op=="mission.fork"{Some(mission(app,a,field(d,"mission")?).await?)}else{None};
             let topic=if let Some(mid)=&from {mid.rsplit_once('-').unwrap().0}else{field(d,"topic")?};
             let title=field(d,"title")?;
             let kind = d["kind"].as_str().unwrap_or("mission");
@@ -61,14 +60,18 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
             tx.commit().await?;Ok(json!({"id":mid,"thread":tid}))
         }
         "mission.list"=>{
-            let all=rows(db,"SELECT to_jsonb(m) FROM missions m WHERE ($1='' OR topic=$1) AND ($2='' OR status=$2) AND (can_read($3,id) OR $4!='') ORDER BY created DESC",&[opt(d,"topic"),opt(d,"status"),&a.uid,a.run.as_deref().unwrap_or("")]).await?;
-            let mut out=vec![];
-            for item in all.as_array().unwrap(){let mid=field(item,"id")?; if a.scope.as_ref().is_none_or(|s|s.allows("mission.list",mid,mid)) && mission(app,a,mid,false).await.is_ok(){out.push(item);}}
-            Ok(json!(out))
+            let missions = sqlx::query_scalar::<_,Value>(
+                "SELECT to_jsonb(m) FROM missions m WHERE ($1='' OR topic=$1) AND ($2='' OR status=$2)
+                 AND can_read_context($3,$4,id) ORDER BY created DESC"
+            ).bind(opt(d,"topic")).bind(opt(d,"status")).bind(&a.uid).bind(&a.run).fetch_all(db).await?;
+            let visible: Vec<_> = missions.into_iter().filter(|m| {
+                let mid = opt(m,"id");
+                a.scope.as_ref().is_none_or(|scope|scope.allows("mission.list",mid,mid))
+            }).collect();
+            Ok(json!(visible))
         }
         "mission.show"|"mission.update"=>{
-            let mid=mission(app,a,field(d,"mission")?,op!="mission.show").await?;
-            if op!="mission.show"{personal(a)?;}
+            let mid=mission(app,a,field(d,"mission")?).await?;
             if op=="mission.update" {
                 if d.get("kind").is_some() || d.get("agent").is_some() {bail!("The mission type and fixed agent are chosen at creation");}
                 let mut tx=db.begin().await?;
@@ -93,7 +96,6 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
         "agent.list" =>rows(db,"SELECT to_jsonb(a)||jsonb_build_object('introduce',can_introduce($1,id)) FROM agents a WHERE can_discover($1,id) ORDER BY name",&[&a.uid]).await,
         "agent.show"=>one(db,"SELECT to_jsonb(a) FROM agents a WHERE (id=$1 OR name=$1) AND can_discover($2,id)",&[field(d,"agent")?,&a.uid]).await,
         "agent.create" => {
-            personal(a)?;
             let aid = id("a");
             sqlx::query("INSERT INTO agents(id,name,instructions,model,creator,private,effort) VALUES($1,$2,$3,$4,$5,$6,$7)")
                 .bind(&aid)
@@ -107,7 +109,6 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
             Ok(json!({"id":aid}))
         }
         "agent.update" => {
-            personal(a)?;
             let aid: String = sqlx::query_scalar(
                 "UPDATE agents SET revision=revision+CASE WHEN $2::text IS NULL THEN 0 ELSE 1 END,instructions=coalesce($2,instructions),model=coalesce($3,model),effort=coalesce($4,effort)
                  WHERE (id=$1 OR name=$1) AND (creator=$5 OR $6) RETURNING id",
@@ -122,11 +123,11 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
             Ok(json!({"id":aid}))
         }
         "member.list"=>{
-            let mid=mission(app,a,field(d,"mission")?,false).await?;
+            let mid=mission(app,a,field(d,"mission")?).await?;
             rows(db,"SELECT jsonb_build_object('id',principal,'name',coalesce(p.name,g.name,a.name),'kind',coalesce(p.kind,CASE WHEN g.id IS NULL THEN 'agent' ELSE 'group' END)) FROM members m LEFT JOIN people p ON p.id=principal LEFT JOIN groups g ON g.id=principal LEFT JOIN agents a ON a.id=principal WHERE mission=$1 ORDER BY principal",&[&mid]).await
         }
         "member.add"=>{
-            personal(a)?;let mid=mission(app,a,field(d,"mission")?,true).await?;
+            let mid=mission(app,a,field(d,"mission")?).await?;
             let pid=field(d,"principal")?;
             {
                 let exists:bool=sqlx::query_scalar("SELECT EXISTS(SELECT id FROM people WHERE id=$1 UNION ALL SELECT id FROM groups WHERE id=$1 UNION ALL SELECT id FROM agents WHERE id=$1)").bind(pid).fetch_one(db).await?;
@@ -238,10 +239,9 @@ fn role(d: &Value) -> Result<bool> {
 }
 
 async fn change_membership(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
-    personal(a)?;
     let (mid, person) = match op {
         "member.remove" => (
-            mission(app, a, field(d, "mission")?, true).await?,
+            mission(app, a, field(d, "mission")?).await?,
             field(d, "principal")?,
         ),
         "group.remove" => {

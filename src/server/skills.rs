@@ -212,11 +212,11 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
         "skill.list"=>rows(&app.db,"SELECT to_jsonb(s)-'files'-'body' FROM skills s WHERE can_discover($1,id) ORDER BY name",&[&a.uid]).await,
         "skill.show"=>one(&app.db,"SELECT to_jsonb(s)-'files' FROM skills s WHERE (id=$1 OR name=$1) AND can_discover($2,id)",&[field(d,"skill")?,&a.uid]).await,
         "skill.bundle"=>{
-            let mid=mission(app,a,field(d,"mission")?,false).await?;
+            let mid=mission(app,a,field(d,"mission")?).await?;
             bundle(app,&mid,"").await
         }
         "skill.create"|"skill.import"=>{
-            personal(a)?;let name=slug(field(d,"name")?)?;if matches!(name,"rally"|"rally-bot"){bail!("The rally skill is built in");}
+            let name=slug(field(d,"name")?)?;if matches!(name,"rally"|"rally-bot"){bail!("The rally skill is built in");}
             let sid=id("sk");
             let (upstream,cid)=if op=="skill.import"{
                 let url=field(d,"remote")?;
@@ -251,7 +251,6 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
             Ok(json!({"id":sid}))
         }
         "skill.edit"=>{
-            personal(a)?;
             let name=d["name"].as_str().map(slug).transpose()?;
             if d.get("description").is_some(){field(d,"description")?;}
             if matches!(name,Some("rally"|"rally-bot")){bail!("The rally skill is built in");}
@@ -260,11 +259,10 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
             Ok(json!({"ok":true}))
         }
         "skill.attach"|"skill.detach"=>{
-            personal(a)?;
             let input=field(d,"target")?.trim_start_matches('#');
             let target=if let Some(agent)=sqlx::query("SELECT id,creator FROM agents WHERE id=$1 OR name=$1").bind(input.trim_start_matches('@')).fetch_optional(&app.db).await?{
                 if !(a.owner || a.admin) && agent.get::<String,_>("creator")!=a.uid{bail!("Access denied");}agent.get("id")
-            }else{mission(app,a,input,true).await?};
+            }else{mission(app,a,input).await?};
             let sid:String=sqlx::query_scalar("SELECT id FROM skills WHERE id=$1 OR name=$1").bind(field(d,"skill")?).fetch_one(&app.db).await?;
             if op=="skill.attach"{
                 let private:Option<bool>=sqlx::query_scalar("SELECT private FROM skills WHERE id=$1 AND can_introduce($2,id)").bind(&sid).bind(&a.uid).fetch_optional(&app.db).await?;

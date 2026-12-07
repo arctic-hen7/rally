@@ -79,7 +79,6 @@ pub async fn enqueue(
 }
 
 pub async fn manage(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
-    personal(a)?;
     if op == "hook.create" {
         let hook = id("hook");
         execute(

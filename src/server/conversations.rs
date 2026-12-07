@@ -59,7 +59,7 @@ pub async fn create(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> 
     };
     let mid = match &source {
         Some(t) => field(t, "mission")?.into(),
-        None => mission(app, a, field(d, "mission")?, true).await?,
+        None => mission(app, a, field(d, "mission")?).await?,
     };
     let m = one(
         &app.db,
@@ -231,11 +231,10 @@ pub async fn release(app: &App, a: &Actor, d: &Value) -> Result<Value> {
         .bind(tid)
         .execute(&mut *tx)
         .await?;
-    let latest: Option<i64> =
-        sqlx::query_scalar("SELECT max(id) FROM messages WHERE thread=$1 AND NOT silent")
-            .bind(tid)
-            .fetch_one(&mut *tx)
-            .await?;
+    let latest: Option<i64> = sqlx::query_scalar("SELECT max(id) FROM messages WHERE thread=$1")
+        .bind(tid)
+        .fetch_one(&mut *tx)
+        .await?;
     if latest != Some(msg) {
         bail!("A newer message has arrived")
     }

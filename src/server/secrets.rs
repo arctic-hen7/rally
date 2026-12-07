@@ -100,7 +100,6 @@ pub async fn environment(
 }
 
 pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
-    personal(a)?;
     let raw = d["target"]
         .as_str()
         .or(d["mission"].as_str())
@@ -109,7 +108,7 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
     if target.starts_with("a_") || target.starts_with("sk_") {
         access::manager(app, a, target).await?;
     } else {
-        mission(app, a, target, true).await?;
+        mission(app, a, target).await?;
         one(
             &app.db,
             "SELECT to_jsonb(id) FROM missions WHERE id=$1",

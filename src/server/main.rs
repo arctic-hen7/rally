@@ -135,26 +135,14 @@ fn admin(a: &Actor) -> Result<()> {
     Ok(())
 }
 
-fn personal(a: &Actor) -> Result<()> {
-    if a.run.is_some() && a.scope.is_none() {
-        bail!("Access denied");
-    }
-    Ok(())
-}
-
-async fn mission(app: &App, a: &Actor, key: &str, write: bool) -> Result<String> {
+async fn mission(app: &App, a: &Actor, key: &str) -> Result<String> {
     let mid = key.trim_start_matches('#').split(':').next().unwrap_or("");
-    let ok: bool = if let Some(run) = &a.run {
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM runs WHERE id=$1 AND status='working' AND can_read(dispatcher,$2) AND (NOT EXISTS(SELECT 1 FROM unnest(readers) u WHERE NOT can_read(u,$2)) OR grants ? $2))")
-            .bind(run).bind(mid).fetch_one(&app.db).await?
-    } else {
-        sqlx::query_scalar("SELECT can_read($1,$2)")
-            .bind(&a.uid)
-            .bind(mid)
-            .fetch_one(&app.db)
-            .await?
-    };
-    let _ = write;
+    let ok = sqlx::query_scalar::<_, bool>("SELECT can_read_context($1,$2,$3)")
+        .bind(&a.uid)
+        .bind(&a.run)
+        .bind(mid)
+        .fetch_one(&app.db)
+        .await?;
     if !ok {
         bail!("Access denied");
     }
@@ -184,15 +172,16 @@ async fn thread(app: &App, a: &Actor, data: &Value, write: bool) -> Result<Value
         )
         .await?
     };
-    if let Err(e) = mission(app, a, field(&row, "mission")?, write).await {
-        let allowed = if let Some(run) = &a.run {
-            !write && sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM runs WHERE id=$1 AND status='working' AND grants ? $2 AND can_read(dispatcher,(SELECT mission FROM threads WHERE id=$2)))").bind(run).bind(field(&row,"id")?).fetch_one(&app.db).await?
-        } else {
-            false
-        };
-        if !allowed {
-            return Err(e);
-        }
+    let thread_grant = if write { None } else { row["id"].as_str() };
+    if !sqlx::query_scalar::<_, bool>("SELECT can_read_context($1,$2,$3,$4)")
+        .bind(&a.uid)
+        .bind(&a.run)
+        .bind(field(&row, "mission")?)
+        .bind(thread_grant)
+        .fetch_one(&app.db)
+        .await?
+    {
+        bail!("Access denied");
     }
     if write && row["surface"] != "mission" && row["creator"] != a.uid {
         bail!("Only the chat creator can contribute");
@@ -285,7 +274,7 @@ async fn live(State(app): State<App>, headers: HeaderMap) -> ApiResult {
             let a = a.clone();
             async move {
                 let mid = evt.ok()?;
-                mission(&app, &a, &mid, false).await.ok()?;
+                mission(&app, &a, &mid).await.ok()?;
                 Some(Ok::<_, std::convert::Infallible>(
                     Event::default().data(mid),
                 ))

@@ -32,14 +32,22 @@ pub async fn query(app: &App, a: &Actor, d: &Value) -> Result<Value> {
         Some(t) => policy::canonical(app, t).await?.0,
         None => String::new(),
     };
-    let candidates:Vec<(String,String)>=sqlx::query_as("SELECT t.id,t.mission FROM threads t WHERE can_read($1,t.mission) AND ($2='' OR t.mission=$2) AND ($3='' OR t.id=$3) AND (NOT t.ephemeral OR t.id=$3) AND ($4='' OR EXISTS(SELECT 1 FROM runs r WHERE r.id=$4 AND (NOT EXISTS(SELECT 1 FROM unnest(r.readers) u WHERE NOT can_read(u,t.mission)) OR r.grants ? t.id OR r.grants ? t.mission)))")
-        .bind(&a.uid).bind(filter).bind(&thread_filter).bind(a.run.as_deref().unwrap_or("")).fetch_all(&app.db).await?;
+    let candidates: Vec<(String, String)> = sqlx::query_as(
+        "SELECT t.id,t.mission FROM threads t WHERE can_read_context($1,$4,t.mission,t.id)
+         AND ($2='' OR t.mission=$2) AND ($3='' OR t.id=$3) AND (NOT t.ephemeral OR t.id=$3)",
+    )
+    .bind(&a.uid)
+    .bind(filter)
+    .bind(&thread_filter)
+    .bind(&a.run)
+    .fetch_all(&app.db)
+    .await?;
     let threads: Vec<String> = candidates
         .into_iter()
         .filter(|(tid, mid)| {
             a.scope
                 .as_ref()
-                .is_none_or(|s| s.allows("search", tid, mid) && s.allows("read", tid, mid))
+                .is_none_or(|s| s.allows("search", tid, mid))
         })
         .map(|(tid, _)| tid)
         .collect();

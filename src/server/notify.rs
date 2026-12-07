@@ -6,7 +6,6 @@ use web_push::{
 };
 
 pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
-    personal(a)?;
     match op {
         "inbox.list"=> rows(&app.db,"SELECT to_jsonb(n)||jsonb_build_object('mission',t.mission,'title',t.title) FROM notifications n JOIN threads t ON t.id=n.thread WHERE n.person=$1 AND can_read($1,t.mission) ORDER BY n.id DESC LIMIT 200",&[&a.uid]).await,
         "inbox.read"=>{

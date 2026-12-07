@@ -174,27 +174,22 @@ pub async fn load(app: &App, a: &Actor, pat: Option<Value>) -> Result<Option<Sco
         sqlx::query("SELECT s.thread,s.agent,m.kind,m.id AS mission,r.ceiling,r.routine_dispatch FROM runs r JOIN sessions s ON s.id=r.session JOIN threads t ON t.id=s.thread JOIN missions m ON m.id=t.mission WHERE r.id=$1")
             .bind(run).fetch_optional(&app.db).await?
     } else if let Some(job) = &a.job {
-        sqlx::query("SELECT j.origin AS thread,m.agent,m.kind,m.id AS mission,j.policy AS ceiling,false AS routine_dispatch FROM jobs j JOIN threads t ON t.id=j.origin JOIN missions m ON m.id=t.mission WHERE j.id=$1").bind(job).fetch_optional(&app.db).await?
+        sqlx::query("SELECT j.origin AS thread,m.agent,m.kind,m.id AS mission,j.policy AS ceiling,false AS routine_dispatch FROM jobs j LEFT JOIN threads t ON t.id=j.origin LEFT JOIN missions m ON m.id=t.mission WHERE j.id=$1").bind(job).fetch_optional(&app.db).await?
     } else {
-        None
-    };
-    let Some(r) = origin else {
-        if a.run.is_some() {
-            bail!("Access denied");
-        }
-        if a.job.is_some() {
-            // Existing user-authored routines without a destination operate across the user's missions
-            return Ok(Some(Scope {
-                grants: vec![Grant {
-                    target: "*".into(),
-                    actions: actions("full")?,
-                    delegable: false,
-                }],
-                ..Default::default()
-            }));
-        }
         return Ok(None);
     };
+    let r = origin.context("Access denied")?;
+    if a.job.is_some() && r.get::<Option<String>, _>("thread").is_none() {
+        // User-authored routines without a destination retain their account-wide access
+        return Ok(Some(Scope {
+            grants: vec![Grant {
+                target: "*".into(),
+                actions: actions("full")?,
+                delegable: false,
+            }],
+            ..Default::default()
+        }));
+    }
     let thread: String = r.get("thread");
     let mission: String = r.get("mission");
     let agent = r.get::<Option<String>, _>("agent").unwrap_or_default();
@@ -326,7 +321,11 @@ pub async fn authorize(app: &App, a: &Actor, op: &str, d: &Value) -> Result<()> 
         return Ok(());
     };
     // Collection queries filter each result through the same effective scope
-    if matches!(op, "mission.list" | "search") && d["mission"].is_null() && d["thread"].is_null() {
+    if op == "routine.list"
+        || matches!(op, "mission.list" | "search")
+            && d["mission"].is_null()
+            && d["thread"].is_null()
+    {
         return Ok(());
     }
     let default_origin = if scope.origin.is_empty() {
@@ -413,7 +412,7 @@ async fn writable_origin(app: &App, a: &Actor, origin: &str) -> Result<()> {
     if origin.starts_with("th_") {
         thread(app, a, &json!({"thread":origin}), true).await?;
     } else {
-        mission(app, a, origin, true).await?;
+        mission(app, a, origin).await?;
     }
     Ok(())
 }
@@ -423,7 +422,7 @@ async fn validate_target(app: &App, a: &Actor, target: &str) -> Result<(String, 
         if id.starts_with("a_") || id.starts_with("sk_") {
             access::manager(app, a, &id).await?;
         } else {
-            mission(app, a, &mid, false).await?;
+            mission(app, a, &mid).await?;
         }
     }
     Ok((id, mid))
@@ -630,7 +629,7 @@ pub async fn job_policy(
     d: &Value,
 ) -> Result<Option<Value>> {
     let Some(origin) = origin else {
-        if a.scope.is_some() {
+        if a.scope.is_some() || d.get("policy").is_some_and(|p| !p.is_null()) {
             bail!("Choose a thread for a scoped routine");
         }
         return Ok(None);

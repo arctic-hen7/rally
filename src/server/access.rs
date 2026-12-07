@@ -1,7 +1,6 @@
 use super::*;
 
 pub async fn manager(app: &App, a: &Actor, target: &str) -> Result<()> {
-    personal(a)?;
     let allowed: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM library_resources WHERE id=$1 AND (creator=$2 OR $3))",
     )

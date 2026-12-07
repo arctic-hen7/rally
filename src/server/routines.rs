@@ -45,7 +45,6 @@ async fn validate_repos(db: &mut sqlx::PgConnection, owner: &str, repos: &Value)
 }
 
 pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
-    personal(a)?;
     if a.routine.is_some() && matches!(op, "routine.create" | "routine.update") {
         bail!("Manage routine workspaces with a user or service account");
     }
@@ -56,12 +55,23 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
         )?));
     }
     if op == "routine.list" {
-        return rows(
-            &app.db,
-            "SELECT to_jsonb(r) FROM routines r WHERE owner_id=$1 AND ($2='' OR origin=$2) ORDER BY name",
-            &[&a.uid,a.scope.as_ref().map(|s|s.origin.as_str()).unwrap_or("")],
-        )
-        .await;
+        let rows = sqlx::query(
+            "SELECT to_jsonb(r) AS routine,t.mission FROM routines r LEFT JOIN threads t ON t.id=r.origin
+             WHERE r.owner_id=$1 ORDER BY r.name"
+        ).bind(&a.uid).fetch_all(&app.db).await?;
+        let mut routines = Vec::new();
+        for row in rows {
+            let routine: Value = row.get("routine");
+            let target = routine["origin"].as_str().unwrap_or("*");
+            let mid = row.get::<Option<&str>, _>("mission").unwrap_or(target);
+            if a.scope
+                .as_ref()
+                .is_none_or(|s| s.allows("routine.list", target, mid))
+            {
+                routines.push(routine);
+            }
+        }
+        return Ok(json!(routines));
     }
     let mut tx = app.db.begin().await?;
     let rid = if op == "routine.create" {

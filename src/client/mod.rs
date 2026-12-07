@@ -421,7 +421,7 @@ const OPS: &[(&str, &str, &str)] = &[
         "query mission thread limit offset",
         "Search accessible conversations",
     ),
-    ("read", "thread", "Read thread Markdown"),
+    ("read", "thread before after limit", "Read thread Markdown"),
     ("pull", "thread output", "Export Markdown messages as YAML"),
     (
         "post",
@@ -622,6 +622,8 @@ pub fn main() -> Result<()> {
                 "payload",
                 "offset",
                 "limit",
+                "before",
+                "after",
                 "revision",
                 "message",
                 "policy",

@@ -117,6 +117,17 @@ CREATE OR REPLACE FUNCTION can_read(uid text, mid text) RETURNS boolean LANGUAGE
         OR EXISTS(SELECT 1 FROM members WHERE mission=mid AND (principal=uid OR principal IN
             (SELECT group_id FROM group_members WHERE person=uid)))))))
 $$;
+CREATE OR REPLACE FUNCTION can_read_context(uid text, run_id text, mid text, tid text DEFAULT NULL)
+RETURNS boolean LANGUAGE sql STABLE AS $$
+    SELECT can_read(uid,mid) AND (
+        run_id IS NULL OR EXISTS (
+            SELECT 1 FROM runs r WHERE r.id=run_id AND r.status='working' AND r.dispatcher=uid
+            AND (r.grants ? mid OR r.grants ? tid OR NOT EXISTS (
+                SELECT 1 FROM unnest(r.readers) reader WHERE NOT can_read(reader,mid)
+            ))
+        )
+    )
+$$;
 CREATE OR REPLACE FUNCTION can_chat(uid text, tid text) RETURNS boolean LANGUAGE sql STABLE AS $$
     SELECT EXISTS(SELECT 1 FROM threads t JOIN missions m ON m.id=t.mission WHERE t.id=tid AND can_read(uid,m.id)
         AND (m.kind='mission' OR t.creator=uid))

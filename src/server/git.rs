@@ -308,13 +308,7 @@ pub async fn verify_binding(
 }
 
 pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
-    let mid = mission(
-        app,
-        a,
-        field(d, "mission")?,
-        !matches!(op, "repo.list" | "repo.requests"),
-    )
-    .await?;
+    let mid = mission(app, a, field(d, "mission")?).await?;
     let root = workspace(app, &mid);
     if op == "repo.requests" {
         return routing::pending(app, &mid).await;
@@ -327,7 +321,6 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
         )
         .await;
     }
-    personal(a)?;
     match op {
         "repo.dismiss" => {
             execute(
