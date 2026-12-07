@@ -56,7 +56,8 @@ export function Mission({
     const [body, setBody] = useState(''),
         [picked, setPicked] = useState<any[]>([]),
         [refs, setRefs] = useState<any[]>([]),
-        [confirm, setConfirm] = useState(false),
+        [approved, setApproved] = useState(''),
+        [settled, setSettled] = useState(''),
         [error, setError] = useState(''),
         [busy, setBusy] = useState(false);
     const [members, setMembers] = useState<any[]>([]);
@@ -74,7 +75,7 @@ export function Mission({
         setBody('');
         setPicked([]);
         setRefs([]);
-        setConfirm(false);
+        setApproved('');
         setError('');
         setSide('');
         setSides([]);
@@ -149,7 +150,16 @@ export function Mission({
         active.some((r: any) => r.agent === p.id && r.status === 'working'),
     );
     const fresh = addressed.filter((p: any) => !members.some((x) => x.id === p.id));
-    const needsConfirm = fresh.length > 0 && !confirm;
+    // Approval covers exactly these newcomers, so editing the message keeps it until they change
+    const newcomers = fresh.map((p: any) => p.id).join();
+    const confirm = !!newcomers && approved === newcomers;
+    const needsConfirm = !!newcomers && !confirm;
+    // An approval lingers briefly to acknowledge it, then leaves the composer
+    useEffect(() => {
+        if (!confirm) return;
+        const timer = setTimeout(() => setSettled(newcomers), 1200);
+        return () => clearTimeout(timer);
+    }, [confirm, newcomers]);
     const suggest = body.match(/(?:^|\s)([@#])([^\n@#]*)$/);
     const addedAgent =
         addressed.some((x: any) => x.kind === 'agent' && !t.participants.some((p: any) => p.id === x.id)) &&
@@ -211,7 +221,7 @@ export function Mission({
             setBody('');
             setPicked([]);
             setRefs([]);
-            setConfirm(false);
+            setApproved('');
             if (!chat && r.runs?.length && desktop()) {
                 setRun(r.runs[0]);
                 setDetails(false);
@@ -627,10 +637,7 @@ export function Mission({
                                             current + (current && !current.endsWith(' ') ? ' ' : '') + prefix,
                                     )
                                 }
-                                change={(text) => {
-                                    setBody(text);
-                                    setConfirm(false);
-                                }}
+                                change={setBody}
                                 send={() => send()}
                                 queue={steer ? () => send(false) : undefined}
                                 options={
@@ -671,7 +678,6 @@ export function Mission({
                                     setBody(body.slice(0, body.lastIndexOf(suggest![1])) + str + ' ');
                                     if (item.display) setRefs([...refs, item]);
                                     else setPicked([...picked, item]);
-                                    setConfirm(false);
                                 }}
                                 footer={!m.private && 'Admins and invited users can see all messages.'}
                             >
@@ -765,8 +771,8 @@ export function Mission({
                                             )}
                                     </Notice>
                                 ))}
-                                {fresh.length > 0 && (
-                                    <Notice>
+                                {needsConfirm || (confirm && settled !== newcomers) ? (
+                                    <Notice data-leaving={confirm || undefined}>
                                         <Users />
                                         <span>
                                             Give {fresh.map((x: any) => x.name).join(', ')} access to the
@@ -774,15 +780,20 @@ export function Mission({
                                             {fresh.some((x: any) => x.private) &&
                                                 ` Everyone in this ${nouns.place} will also be able to use the invited private agent and any secrets the agent has.`}
                                         </span>
-                                        <Button onClick={() => setConfirm(true)}>
-                                            {confirm
-                                                ? 'Approved'
-                                                : m.private && fresh.some((p) => p.kind !== 'agent')
-                                                  ? 'Make non-private and invite'
-                                                  : 'Approve'}
+                                        <Button disabled={confirm} onClick={() => setApproved(newcomers)}>
+                                            {confirm ? (
+                                                <>
+                                                    <Check />
+                                                    Approved
+                                                </>
+                                            ) : m.private && fresh.some((p) => p.kind !== 'agent') ? (
+                                                'Make non-private and invite'
+                                            ) : (
+                                                'Approve'
+                                            )}
                                         </Button>
                                     </Notice>
-                                )}
+                                ) : null}
                                 {addedAgent && (
                                     <Notice>
                                         This {label} will include multiple agents. You can also start a

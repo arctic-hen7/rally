@@ -1,4 +1,12 @@
-import { Fragment, useEffect, useLayoutEffect, useState, useRef, type ReactNode } from 'react';
+import {
+    Fragment,
+    useEffect,
+    useLayoutEffect,
+    useState,
+    useRef,
+    type KeyboardEvent,
+    type ReactNode,
+} from 'react';
 import { Activity, ArrowUp, AtSign, ChevronDown, ChevronRight, Hash, MessageSquare } from 'lucide-react';
 import { Button, IconButton, RowButton } from './components/controls';
 import { Avatar } from './components/identity';
@@ -323,26 +331,63 @@ export function ChatComposer({
     const input = useRef<HTMLTextAreaElement>(null);
     const [menu, setMenu] = useState(false),
         [above, setAbove] = useState(false);
+    // Completions follow the keyboard as in any editor: arrows move, Tab or Enter takes, Escape hides
+    const [active, setActive] = useState(0),
+        [dismissed, setDismissed] = useState('');
+    const listed = suggestions?.length && dismissed !== value ? suggestions : [];
+    const current = listed[Math.min(active, listed.length - 1)];
+    const listedIds = listed.map((item) => item.id).join();
+    useEffect(() => setActive(0), [listedIds]);
     function insert(prefix: string) {
         insertPrefix?.(prefix);
         input.current?.focus();
     }
+    function complete(item: Suggestion) {
+        pick?.(item);
+        input.current?.focus();
+    }
+    function key(e: KeyboardEvent<HTMLTextAreaElement>) {
+        if (e.nativeEvent.isComposing) return;
+        if (current) {
+            const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+            if (step) setActive((listed.length + listed.indexOf(current) + step) % listed.length);
+            else if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) complete(current);
+            else if (e.key === 'Escape') setDismissed(value);
+            else return;
+            e.preventDefault();
+        } else if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            if (!disabled) send();
+        }
+    }
     return (
         <div data-composer="" className="safe-x safe-bottom pt-1 [--bottom-gap:clamp(.75rem,2vh,1.5rem)]">
             <div className="mx-auto max-w-thread">
-                <div className="mb-2 max-h-[24dvh] space-y-1.5 overflow-auto overscroll-contain empty:hidden [@media(max-height:480px)]:max-h-[16dvh]">
+                {/* Notices rise out from behind the composer, as a shelf on its top edge */}
+                <div className="composer-tray mx-6 max-h-[24dvh] divide-y divide-line overflow-auto overscroll-contain rounded-t-2xl border border-b-0 border-control bg-surface empty:hidden [@media(max-height:480px)]:max-h-[16dvh] [&>*]:rounded-none [&>*]:border-0 [&>*]:bg-transparent [&>*]:px-4 [&>*]:py-2">
                     {children}
                 </div>
-                <div className="composer-box relative rounded-3xl border border-control bg-elevated p-2 shadow-lg shadow-black/10 focus-within:border-muted/80">
-                    {suggestions && suggestions.length > 0 && (
-                        <div className="absolute bottom-full left-0 z-10 mb-2 max-h-[36dvh] w-72 max-w-full overflow-auto rounded-panel border border-control bg-elevated p-1.5 shadow-panel">
-                            {suggestions.map((item) => (
+                <div className="composer-box relative z-1 rounded-3xl border border-control bg-elevated p-2 shadow-lg shadow-black/10 focus-within:border-muted/80">
+                    {current && (
+                        <div
+                            id="composer-completions"
+                            role="listbox"
+                            aria-label="Suggestions"
+                            className="absolute bottom-full left-0 z-10 mb-2 max-h-[36dvh] w-72 max-w-full overflow-auto rounded-panel border border-control bg-elevated p-1.5 shadow-panel"
+                        >
+                            {listed.map((item) => (
                                 <RowButton
                                     key={item.id}
-                                    onClick={() => {
-                                        pick?.(item);
-                                        input.current?.focus();
+                                    id={'completion-' + item.id}
+                                    role="option"
+                                    tabIndex={-1}
+                                    aria-selected={item === current}
+                                    className="aria-selected:bg-hover aria-selected:text-ink"
+                                    ref={(row) => {
+                                        if (item === current) row?.scrollIntoView({ block: 'nearest' });
                                     }}
+                                    onMouseMove={() => setActive(listed.indexOf(item))}
+                                    onClick={() => complete(item)}
                                 >
                                     {item.display ? <Hash /> : <Avatar small name={item.name} />}
                                     <strong className="truncate">{item.display || item.name}</strong>
@@ -362,13 +407,11 @@ export function ChatComposer({
                         value={value}
                         placeholder={placeholder}
                         className="block max-h-[20dvh] min-h-12 w-full resize-none bg-transparent px-3 py-2 text-[15px] leading-relaxed outline-none placeholder:text-muted [field-sizing:content] pointer-coarse:text-base [@media(max-height:480px)]:min-h-10"
+                        aria-autocomplete="list"
+                        aria-controls={current ? 'composer-completions' : undefined}
+                        aria-activedescendant={current ? 'completion-' + current.id : undefined}
                         onChange={(e) => change(e.target.value)}
-                        onKeyDown={(e) => {
-                            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                                e.preventDefault();
-                                if (!disabled) send();
-                            }
-                        }}
+                        onKeyDown={key}
                     />
                     <div className="flex items-center gap-1 px-1">
                         <div className="composer-options flex min-w-0 flex-wrap items-center">

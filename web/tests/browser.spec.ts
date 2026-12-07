@@ -109,10 +109,31 @@ test('addresses name what they show and earlier hash links still resolve', async
     expect(new URL(tab.url()).pathname).toBe('/inbox');
     await expect(page).toHaveURL('/bots/' + id);
 });
+test('the composer completes mentions from the keyboard and lets an approval settle', async ({ page }) => {
+    const created = await page.request.post('/api/mission.create', {
+        data: { title: 'Completion ' + Date.now() },
+    });
+    await page.goto('/missions/' + (await created.json()).id);
+    const message = page.getByRole('textbox', { name: 'Message', exact: true });
+    await message.fill('Please ask @engi');
+    await expect(page.getByRole('option', { name: /engineer/ })).toHaveAttribute('aria-selected', 'true');
+    await message.press('Tab');
+    await expect(message).toHaveValue('Please ask @engineer ');
+    await expect(page.getByRole('listbox', { name: 'Suggestions' })).toHaveCount(0);
+    const approval = page.getByText(/Give engineer access/);
+    await page.getByRole('button', { name: 'Approve', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Approved' })).toBeVisible();
+    await expect(approval).toHaveCount(0);
+    // Further typing keeps the approval while the same agents are addressed
+    await message.pressSequentially('to review');
+    await expect(approval).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Send message' })).toBeEnabled();
+});
 test('a repository takes its Git connection and checkout directory from its remote', async ({ page }) => {
-    const host = 'https://forge-' + Date.now() + '.rally.test';
+    const forge = 'forge-' + Date.now();
+    const host = 'https://' + forge + '.rally.test';
     const connection = await page.request.post('/api/connection.create', {
-        data: { name: 'Forge', host, username: 'alice', token: 'fixture-token' },
+        data: { name: forge, host, username: 'alice', token: 'fixture-token' },
     });
     const { id } = await connection.json();
     await page.goto('/missions');

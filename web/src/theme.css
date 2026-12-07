@@ -106,6 +106,12 @@
 @media (prefers-reduced-motion: no-preference) {
     .send-options { animation: send-options-in 100ms ease-out; }
     @keyframes send-options-in { from { opacity: 0; } to { opacity: 1; } }
+    .composer-tray { animation: tray-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+    .composer-tray > [data-leaving] { animation: notice-out 300ms ease-in 900ms forwards; }
+    .composer-tray:not(:has(> :not([data-leaving]))) { animation: tray-out 300ms ease-in 900ms forwards; }
+    @keyframes tray-in { from { transform: translateY(100%); } }
+    @keyframes tray-out { to { transform: translateY(100%); } }
+    @keyframes notice-out { to { opacity: 0; } }
 }
 
 /* Reasoning effort: a filled track up to the thumb, styled for each engine */
