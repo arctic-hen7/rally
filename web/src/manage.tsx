@@ -11,10 +11,10 @@ import {
     EmptyState,
     Section,
     Page,
-    PageHeader,
     Panel,
     PanelBody,
     PanelHeader,
+    TopBar,
 } from './components/layout';
 import { Body } from './components/markdown';
 
@@ -102,10 +102,10 @@ export function Manage({ page, data, edit, act, user, revision, refresh }: any) 
     };
     const icon = page === 'Agents' ? <Bot /> : page === 'Skills' ? <Library /> : <Webhook />;
     return (
-        <div className="flex min-h-0 min-w-0 flex-1">
-            <Page>
-                <PageHeader title={page}>
-                    <Actions>
+        <>
+            <TopBar
+                actions={
+                    <>
                         {page === 'Skills' && (
                             <Button
                                 onClick={() =>
@@ -137,7 +137,7 @@ export function Manage({ page, data, edit, act, user, revision, refresh }: any) 
                         )}
                         <Button tone="primary" onClick={add}>
                             <Plus />
-                            <span className="[text-box:trim-both_cap_alphabetic]">
+                            <span>
                                 {page === 'Agents'
                                     ? 'New agent'
                                     : page === 'Skills'
@@ -145,298 +145,313 @@ export function Manage({ page, data, edit, act, user, revision, refresh }: any) 
                                       : 'New routine'}
                             </span>
                         </Button>
-                    </Actions>
-                </PageHeader>
-                {page === 'Routines' && <Webhooks edit={edit} revision={revision} act={act} />}
-                <div className="divide-y divide-line/75">
-                    {rows.map((r: any) => (
-                        <RowButton
-                            key={r.id}
-                            aria-current={selected === r.id ? 'true' : undefined}
-                            className="resource-row"
-                            onClick={() => setSelected(r.id)}
-                        >
-                            <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-selection text-accent [&>svg]:size-4">
-                                {icon}
-                            </span>
-                            <span className="grid min-w-0 gap-0.5">
-                                <b>{r.name}</b>
-                                <small>
-                                    {r.model ||
-                                        r.description ||
-                                        r.remote ||
-                                        r.cron ||
-                                        (page === 'Skills'
-                                            ? 'Workspace skill'
-                                            : r.enabled
-                                              ? 'Enabled'
-                                              : 'Disabled')}
-                                </small>
-                            </span>
-                            <ChevronRight className="ms-auto text-muted" />
-                        </RowButton>
-                    ))}
-                    {!rows.length && (
-                        <EmptyState icon={icon} title={`No ${page.toLowerCase()} yet`}>
-                            <Button onClick={add}>
-                                Create{' '}
-                                {page === 'Agents' ? 'an agent' : page === 'Skills' ? 'a skill' : 'a routine'}
-                            </Button>
-                        </EmptyState>
-                    )}
-                </div>
-            </Page>
-            {selected && details?.id === selected && (
-                <Panel>
-                    <PanelHeader>
-                        {icon}
-                        <b>{details.name}</b>
-                        <IconButton title="Close details" onClick={() => setSelected('')}>
-                            <X />
-                        </IconButton>
-                    </PanelHeader>
-                    <PanelBody>
-                        {page === 'Agents' ? (
-                            <>
-                                <Section title="Model">
-                                    <code>{details.model}</code>
-                                </Section>
-                                <Section title="Reasoning effort">
-                                    <code>{details.effort}</code>
-                                </Section>
-                                <Section title="Agent instructions">
-                                    <Body text={details.instructions} />
-                                </Section>
-                                {(details.creator === user.id || user.owner || user.admin) && (
-                                    <Button
-                                        onClick={() =>
-                                            edit({
-                                                title: 'Edit agent',
-                                                op: 'agent.update',
-                                                initial: { ...details, agent: selected },
-                                                fields: roleFields.slice(1),
-                                            })
-                                        }
-                                    >
-                                        Edit agent
-                                    </Button>
-                                )}
-                            </>
-                        ) : page === 'Skills' ? (
-                            <>
-                                <Section title="Skill">
-                                    <p>{details.description}</p>
-                                    <Body text={details.body} />
-                                </Section>
-                                {details.remote ? (
-                                    <section className="grid gap-2 text-sm text-muted">
-                                        {details.remote} <TransportLabel url={details.upstream} />
-                                        <br />
-                                        {details.revision?.slice(0, 12)}
-                                        {details.last_fetch && (
-                                            <p>Last synced {new Date(details.last_fetch).toLocaleString()}</p>
-                                        )}
-                                        {details.sync_error && (
-                                            <p role="status">
-                                                {details.git_paused && 'Sync paused. '}
-                                                {details.sync_error}
-                                            </p>
-                                        )}
-                                        {(details.creator === user.id || user.owner || user.admin) && (
-                                            <Button
-                                                onClick={() =>
-                                                    edit({
-                                                        title: 'Reconnect Git skill',
-                                                        op: 'skill.reconnect',
-                                                        initial: {
-                                                            skill: details.id,
-                                                            remote: details.remote,
-                                                        },
-                                                        fields: [
-                                                            {
-                                                                key: 'connection',
-                                                                label: 'Git connection',
-                                                                type: 'git-access',
-                                                            },
-                                                        ],
-                                                    })
-                                                }
-                                            >
-                                                Reconnect Git source
-                                            </Button>
-                                        )}
-                                    </section>
-                                ) : (
-                                    <Button
-                                        onClick={() =>
-                                            edit({
-                                                title: 'Edit skill',
-                                                op: 'skill.edit',
-                                                initial: {
-                                                    skill: selected,
-                                                    name: details.name,
-                                                    description: details.description,
-                                                    body: details.body,
-                                                },
-                                                fields: skillFields,
-                                            })
-                                        }
-                                    >
-                                        Edit skill
-                                    </Button>
-                                )}
-                                <Button
-                                    onClick={() =>
-                                        edit({
-                                            title: 'Attach skill',
-                                            op: 'skill.attach',
-                                            initial: { skill: selected },
-                                            fields: [
-                                                choice(
-                                                    'target',
-                                                    'Agent or mission',
-                                                    options([...data.agents, ...data.missions]),
-                                                ),
-                                                ...(details.private
-                                                    ? [
-                                                          {
-                                                              key: 'confirm',
-                                                              type: 'checkbox',
-                                                              required: true,
-                                                              label: 'I understand that everyone who can use this target can use this private skill and its secrets. For an organisation-wide agent this includes the entire organisation.',
-                                                          },
-                                                      ]
-                                                    : []),
-                                            ],
-                                        })
-                                    }
-                                >
-                                    Attach to agent or mission
-                                </Button>
-                            </>
-                        ) : (
-                            <>
-                                <Section title="Command">
-                                    <pre>{details.command}</pre>
+                    </>
+                }
+            >
+                <h1>{page}</h1>
+            </TopBar>
+            <div className="flex min-h-0 min-w-0 flex-1">
+                <Page>
+                    {page === 'Routines' && <Webhooks edit={edit} revision={revision} act={act} />}
+                    <div className="divide-y divide-line/75">
+                        {rows.map((r: any) => (
+                            <RowButton
+                                key={r.id}
+                                aria-current={selected === r.id ? 'true' : undefined}
+                                className="resource-row"
+                                onClick={() => setSelected(r.id)}
+                            >
+                                <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-selection text-accent [&>svg]:size-4">
+                                    {icon}
+                                </span>
+                                <span className="grid min-w-0 gap-0.5">
+                                    <b>{r.name}</b>
                                     <small>
-                                        {details.triggers?.length} triggers ·{' '}
-                                        {details.enabled ? 'Enabled' : 'Disabled'}
+                                        {r.model ||
+                                            r.description ||
+                                            r.remote ||
+                                            r.cron ||
+                                            (page === 'Skills'
+                                                ? 'Workspace skill'
+                                                : r.enabled
+                                                  ? 'Enabled'
+                                                  : 'Disabled')}
                                     </small>
-                                </Section>
-                                <Actions>
-                                    <Button onClick={() => act('routine.trigger', { routine: selected })}>
-                                        <Play />
-                                        Run now
-                                    </Button>
-                                    <Button
-                                        onClick={() =>
-                                            act('routine.' + (details.enabled ? 'disable' : 'enable'), {
-                                                routine: selected,
-                                            })
-                                        }
-                                    >
-                                        {details.enabled ? 'Disable' : 'Enable'}
-                                    </Button>
+                                </span>
+                                <ChevronRight className="ms-auto text-muted" />
+                            </RowButton>
+                        ))}
+                        {!rows.length && (
+                            <EmptyState icon={icon} title={`No ${page.toLowerCase()} yet`}>
+                                <Button onClick={add}>
+                                    Create{' '}
+                                    {page === 'Agents'
+                                        ? 'an agent'
+                                        : page === 'Skills'
+                                          ? 'a skill'
+                                          : 'a routine'}
+                                </Button>
+                            </EmptyState>
+                        )}
+                    </div>
+                </Page>
+                {selected && details?.id === selected && (
+                    <Panel>
+                        <PanelHeader>
+                            {icon}
+                            <b>{details.name}</b>
+                            <IconButton title="Close details" onClick={() => setSelected('')}>
+                                <X />
+                            </IconButton>
+                        </PanelHeader>
+                        <PanelBody>
+                            {page === 'Agents' ? (
+                                <>
+                                    <Section title="Model">
+                                        <code>{details.model}</code>
+                                    </Section>
+                                    <Section title="Reasoning effort">
+                                        <code>{details.effort}</code>
+                                    </Section>
+                                    <Section title="Agent instructions">
+                                        <Body text={details.instructions} />
+                                    </Section>
+                                    {(details.creator === user.id || user.owner || user.admin) && (
+                                        <Button
+                                            onClick={() =>
+                                                edit({
+                                                    title: 'Edit agent',
+                                                    op: 'agent.update',
+                                                    initial: { ...details, agent: selected },
+                                                    fields: roleFields.slice(1),
+                                                })
+                                            }
+                                        >
+                                            Edit agent
+                                        </Button>
+                                    )}
+                                </>
+                            ) : page === 'Skills' ? (
+                                <>
+                                    <Section title="Skill">
+                                        <p>{details.description}</p>
+                                        <Body text={details.body} />
+                                    </Section>
+                                    {details.remote ? (
+                                        <section className="grid gap-2 text-sm text-muted">
+                                            {details.remote} <TransportLabel url={details.upstream} />
+                                            <br />
+                                            {details.revision?.slice(0, 12)}
+                                            {details.last_fetch && (
+                                                <p>
+                                                    Last synced{' '}
+                                                    {new Date(details.last_fetch).toLocaleString()}
+                                                </p>
+                                            )}
+                                            {details.sync_error && (
+                                                <p role="status">
+                                                    {details.git_paused && 'Sync paused. '}
+                                                    {details.sync_error}
+                                                </p>
+                                            )}
+                                            {(details.creator === user.id || user.owner || user.admin) && (
+                                                <Button
+                                                    onClick={() =>
+                                                        edit({
+                                                            title: 'Reconnect Git skill',
+                                                            op: 'skill.reconnect',
+                                                            initial: {
+                                                                skill: details.id,
+                                                                remote: details.remote,
+                                                            },
+                                                            fields: [
+                                                                {
+                                                                    key: 'connection',
+                                                                    label: 'Git connection',
+                                                                    type: 'git-access',
+                                                                },
+                                                            ],
+                                                        })
+                                                    }
+                                                >
+                                                    Reconnect Git source
+                                                </Button>
+                                            )}
+                                        </section>
+                                    ) : (
+                                        <Button
+                                            onClick={() =>
+                                                edit({
+                                                    title: 'Edit skill',
+                                                    op: 'skill.edit',
+                                                    initial: {
+                                                        skill: selected,
+                                                        name: details.name,
+                                                        description: details.description,
+                                                        body: details.body,
+                                                    },
+                                                    fields: skillFields,
+                                                })
+                                            }
+                                        >
+                                            Edit skill
+                                        </Button>
+                                    )}
                                     <Button
                                         onClick={() =>
                                             edit({
-                                                title: 'Edit routine',
-                                                op: 'routine.update',
-                                                initial: {
-                                                    ...details,
-                                                    routine: selected,
-                                                },
-                                                fields: routineFields,
+                                                title: 'Attach skill',
+                                                op: 'skill.attach',
+                                                initial: { skill: selected },
+                                                fields: [
+                                                    choice(
+                                                        'target',
+                                                        'Agent or mission',
+                                                        options([...data.agents, ...data.missions]),
+                                                    ),
+                                                    ...(details.private
+                                                        ? [
+                                                              {
+                                                                  key: 'confirm',
+                                                                  type: 'checkbox',
+                                                                  required: true,
+                                                                  label: 'I understand that everyone who can use this target can use this private skill and its secrets. For an organisation-wide agent this includes the entire organisation.',
+                                                              },
+                                                          ]
+                                                        : []),
+                                                ],
                                             })
                                         }
                                     >
-                                        Edit
+                                        Attach to agent or mission
                                     </Button>
-                                </Actions>
-                                {(user.admin || user.owner) && (
-                                    <Button
-                                        onClick={async () => {
-                                            try {
-                                                const { hooks } = await api('routine.transfer-preview', {
+                                </>
+                            ) : (
+                                <>
+                                    <Section title="Command">
+                                        <pre>{details.command}</pre>
+                                        <small>
+                                            {details.triggers?.length} triggers ·{' '}
+                                            {details.enabled ? 'Enabled' : 'Disabled'}
+                                        </small>
+                                    </Section>
+                                    <Actions>
+                                        <Button onClick={() => act('routine.trigger', { routine: selected })}>
+                                            <Play />
+                                            Run now
+                                        </Button>
+                                        <Button
+                                            onClick={() =>
+                                                act('routine.' + (details.enabled ? 'disable' : 'enable'), {
                                                     routine: selected,
-                                                });
+                                                })
+                                            }
+                                        >
+                                            {details.enabled ? 'Disable' : 'Enable'}
+                                        </Button>
+                                        <Button
+                                            onClick={() =>
                                                 edit({
-                                                    title: 'Transfer routine',
-                                                    op: 'routine.transfer',
-                                                    initial: { routine: selected, confirm: false },
-                                                    fields: [
-                                                        choice(
-                                                            'person',
-                                                            'New owner',
-                                                            options(
-                                                                data.people.filter(
-                                                                    (p: any) => p.id !== user.id,
+                                                    title: 'Edit routine',
+                                                    op: 'routine.update',
+                                                    initial: {
+                                                        ...details,
+                                                        routine: selected,
+                                                    },
+                                                    fields: routineFields,
+                                                })
+                                            }
+                                        >
+                                            Edit
+                                        </Button>
+                                    </Actions>
+                                    {(user.admin || user.owner) && (
+                                        <Button
+                                            onClick={async () => {
+                                                try {
+                                                    const { hooks } = await api('routine.transfer-preview', {
+                                                        routine: selected,
+                                                    });
+                                                    edit({
+                                                        title: 'Transfer routine',
+                                                        op: 'routine.transfer',
+                                                        initial: { routine: selected, confirm: false },
+                                                        fields: [
+                                                            choice(
+                                                                'person',
+                                                                'New owner',
+                                                                options(
+                                                                    data.people.filter(
+                                                                        (p: any) => p.id !== user.id,
+                                                                    ),
                                                                 ),
                                                             ),
-                                                        ),
-                                                        ...(hooks.length
-                                                            ? [
-                                                                  {
-                                                                      key: 'handover',
-                                                                      type: 'checkbox',
-                                                                      label:
-                                                                          'Transfer exclusive webhooks with this routine: ' +
-                                                                          (hooks
-                                                                              .filter((h: any) => h.exclusive)
-                                                                              .map((h: any) => h.name)
-                                                                              .join(', ') || 'none'),
-                                                                  },
-                                                                  {
-                                                                      key: 'confirm',
-                                                                      type: 'checkbox',
-                                                                      required: true,
-                                                                      label:
-                                                                          'Disconnect webhooks that are not transferred: ' +
-                                                                          hooks
-                                                                              .map((h: any) => h.name)
-                                                                              .join(', '),
-                                                                  },
-                                                              ]
-                                                            : []),
-                                                    ],
-                                                    submit: details.repos?.some((r: any) => r.connection)
-                                                        ? 'Transfer and pause Git access'
-                                                        : 'Transfer ownership',
-                                                });
-                                            } catch (e: any) {
-                                                setError(e.message);
-                                            }
-                                        }}
-                                    >
-                                        Transfer ownership
-                                    </Button>
-                                )}
-                                {error && <FieldError>{error}</FieldError>}
-                                <Section title="Recent runs">
-                                    {details.jobs.map((j: any) => (
-                                        <details key={j.id}>
-                                            <summary>
-                                                {j.status} · {new Date(j.created).toLocaleString()}
-                                            </summary>
-                                            <pre>{j.output}</pre>
-                                        </details>
-                                    ))}
-                                </Section>
-                            </>
-                        )}
-                        {['Agents', 'Skills'].includes(page) &&
-                            (details.creator === user.id || user.admin || user.owner) && (
-                                <ResourceAccess
-                                    key={details.id}
-                                    resource={details}
-                                    kind={page === 'Skills' ? 'skill' : 'agent'}
-                                    data={data}
-                                    refresh={refresh}
-                                />
+                                                            ...(hooks.length
+                                                                ? [
+                                                                      {
+                                                                          key: 'handover',
+                                                                          type: 'checkbox',
+                                                                          label:
+                                                                              'Transfer exclusive webhooks with this routine: ' +
+                                                                              (hooks
+                                                                                  .filter(
+                                                                                      (h: any) => h.exclusive,
+                                                                                  )
+                                                                                  .map((h: any) => h.name)
+                                                                                  .join(', ') || 'none'),
+                                                                      },
+                                                                      {
+                                                                          key: 'confirm',
+                                                                          type: 'checkbox',
+                                                                          required: true,
+                                                                          label:
+                                                                              'Disconnect webhooks that are not transferred: ' +
+                                                                              hooks
+                                                                                  .map((h: any) => h.name)
+                                                                                  .join(', '),
+                                                                      },
+                                                                  ]
+                                                                : []),
+                                                        ],
+                                                        submit: details.repos?.some((r: any) => r.connection)
+                                                            ? 'Transfer and pause Git access'
+                                                            : 'Transfer ownership',
+                                                    });
+                                                } catch (e: any) {
+                                                    setError(e.message);
+                                                }
+                                            }}
+                                        >
+                                            Transfer ownership
+                                        </Button>
+                                    )}
+                                    {error && <FieldError>{error}</FieldError>}
+                                    <Section title="Recent runs">
+                                        {details.jobs.map((j: any) => (
+                                            <details key={j.id}>
+                                                <summary>
+                                                    {j.status} · {new Date(j.created).toLocaleString()}
+                                                </summary>
+                                                <pre>{j.output}</pre>
+                                            </details>
+                                        ))}
+                                    </Section>
+                                </>
                             )}
-                    </PanelBody>
-                </Panel>
-            )}
-        </div>
+                            {['Agents', 'Skills'].includes(page) &&
+                                (details.creator === user.id || user.admin || user.owner) && (
+                                    <ResourceAccess
+                                        key={details.id}
+                                        resource={details}
+                                        kind={page === 'Skills' ? 'skill' : 'agent'}
+                                        data={data}
+                                        refresh={refresh}
+                                    />
+                                )}
+                        </PanelBody>
+                    </Panel>
+                )}
+            </div>
+        </>
     );
 }

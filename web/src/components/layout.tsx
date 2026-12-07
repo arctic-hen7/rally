@@ -1,19 +1,53 @@
-import type { ComponentProps, ReactNode } from 'react';
+import { createContext, useContext, type ComponentProps, type ReactNode } from 'react';
+import { ChevronRight, Menu, Search } from 'lucide-react';
+import { IconButton } from './controls';
 
-export function Page({ children, narrow = false }: { children: ReactNode; narrow?: boolean }) {
+// Lets any screen's top bar reach the navigation drawer and search
+export const Shell = createContext({ openNavigation() {}, search() {} });
+
+export function TopBar({ children, actions }: { children: ReactNode; actions?: ReactNode }) {
+    const shell = useContext(Shell);
     return (
-        <section className="@container/page safe-x safe-bottom min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain pt-7 wrap-anywhere [--gutter:clamp(1rem,4%,2.5rem)] workspace:pt-11">
-            {narrow ? <div className="mx-auto max-w-3xl">{children}</div> : children}
-        </section>
+        <header className="top-bar safe-top safe-x flex min-h-[calc(3.25rem+env(safe-area-inset-top))] shrink-0 items-center gap-1 border-b border-line [--gutter:.75rem] workspace:[--gutter:1.25rem]">
+            <IconButton className="workspace:hidden" title="Open navigation" onClick={shell.openNavigation}>
+                <Menu />
+            </IconButton>
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 text-[13px] text-muted [&_h1]:truncate [&_h1]:text-[15px] [&_h1]:font-semibold [&_h1]:tracking-normal [&_h1]:text-ink">
+                {children}
+            </div>
+            <div className="flex shrink-0 items-center gap-0.5 empty:hidden">{actions}</div>
+            <IconButton className="workspace:hidden" title="Search" onClick={shell.search}>
+                <Search />
+            </IconButton>
+        </header>
     );
 }
 
-export function PageHeader({ title, children }: { title: string; children?: ReactNode }) {
-    return (
-        <header className="mb-7 flex flex-wrap items-center justify-between gap-3">
-            <h1>{title}</h1>
+// A breadcrumb step leading to `title`; renders as a link when it has a destination
+export function Crumb({ onClick, children }: { onClick?: () => void; children: ReactNode }) {
+    const body = onClick ? (
+        <button
+            className="truncate rounded-md px-1 py-0.5 hover:bg-hover hover:text-ink pointer-coarse:py-2"
+            onClick={onClick}
+        >
             {children}
-        </header>
+        </button>
+    ) : (
+        <span className="truncate px-1">{children}</span>
+    );
+    return (
+        <>
+            <span className="contents max-[480px]:[&>*]:hidden">{body}</span>
+            <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted/60 max-[480px]:hidden" />
+        </>
+    );
+}
+
+export function Page({ children, narrow = false }: { children: ReactNode; narrow?: boolean }) {
+    return (
+        <section className="@container/page safe-x safe-bottom min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain pt-6 wrap-anywhere [--gutter:clamp(1rem,4%,2.5rem)] workspace:pt-8">
+            {narrow ? <div className="mx-auto max-w-3xl">{children}</div> : children}
+        </section>
     );
 }
 

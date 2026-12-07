@@ -38,7 +38,7 @@ test.beforeEach(async ({ page }) => {
     await page.getByLabel('Email', { exact: true }).fill(email);
     await page.getByLabel('Password', { exact: true }).fill(password);
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Missions', exact: true })).toBeVisible({
+    await expect(page.getByRole('heading', { name: 'Missions', exact: true, level: 1 })).toBeVisible({
         timeout: 20000,
     });
 });
@@ -57,7 +57,7 @@ test('desktop mission, messaging, search and thread controls', async ({ page }, 
     await page.getByRole('button', { name: 'Mission details', exact: true }).click();
     await expect(page.getByText('Local workspace', { exact: true })).toBeVisible();
     await page.screenshot({ path: info.outputPath('mission-desktop.png') });
-    await page.getByRole('button', { name: 'Search missions', exact: true }).click();
+    await page.getByRole('button', { name: 'Search', exact: true }).click();
     await page.getByPlaceholder('Search decisions, messages, or missions…').fill('release captain');
     await expect(
         page

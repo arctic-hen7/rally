@@ -41,15 +41,17 @@ export function Avatar({
     const hash = [...name].reduce((sum, char) => sum + char.charCodeAt(0), 0);
     const initials = name
         .trim()
-        .split(/\s+/)
-        .slice(0, 2)
+        .split(/[\s_-]+/)
+        .slice(0, agent ? 1 : 2)
         .map((word) => word[0]?.toUpperCase())
         .join('');
+    // People are round; agents are squircles so a conversation reads at a glance
     return (
         <span
-            className={`inline-grid shrink-0 place-items-center rounded-full font-semibold ring-1 ring-inset ring-current/10 ${small ? 'size-6 text-[10px]' : 'size-8 text-xs'} ${agent ? 'bg-selection text-accent' : avatarColors[hash % avatarColors.length]}`}
+            aria-hidden="true"
+            className={`inline-grid shrink-0 place-items-center font-semibold ring-1 ring-inset ring-current/15 ${small ? 'size-5 text-[10px]' : 'size-8 text-xs'} ${agent ? (small ? 'rounded-[5px]' : 'rounded-[9px]') : 'rounded-full'} ${avatarColors[hash % avatarColors.length]}`}
         >
-            {agent ? '✳︎' : initials}
+            {initials}
         </span>
     );
 }

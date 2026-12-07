@@ -1,7 +1,7 @@
 import { ChatComposer } from './chat';
 import { FieldError, Panel, PanelBody, PanelHeader } from './components/layout';
 import { useEffect, useState } from 'react';
-import { ArrowUp, CircleHelp, OctagonPause, PanelRightClose, Radio, X } from 'lucide-react';
+import { ChevronRight, CircleHelp, OctagonPause, PanelRightClose, Radio, Sparkles, X } from 'lucide-react';
 import { api } from './api';
 import { IconButton, Actions, Button, Input, FieldLabel } from './components/controls';
 import { Body } from './components/markdown';
@@ -163,7 +163,7 @@ export function Working({ id, close, tick, refresh }: any) {
             </PanelBody>
             {active && (
                 <ChatComposer
-                    title={'@' + run.name}
+                    placeholder={'Steer @' + run.name + '…'}
                     value={body}
                     change={setBody}
                     disabled={!body.trim() || busy}
@@ -228,13 +228,20 @@ export function InlineWork({ run, writable }: any) {
         };
     }, [run.id, active, expanded, run.has_questions]);
     const duration = Math.max(0, Math.round((Date.parse(run.updated) - Date.parse(run.started)) / 1000)) || 0;
+    const open = active || expanded;
     return (
-        <div className="mt-2 border-s-2 border-control ps-3 text-sm text-muted">
-            <button aria-expanded={active || expanded} onClick={() => setExpanded(!expanded)}>
+        <div className="text-[13px] text-muted">
+            <button
+                className="inline-flex min-h-7 items-center gap-1.5 rounded-md hover:text-ink pointer-coarse:min-h-11 [&>svg]:size-3.5"
+                aria-expanded={open}
+                onClick={() => setExpanded(!expanded)}
+            >
+                <Sparkles className={active ? 'animate-pulse text-accent motion-reduce:animate-none' : ''} />
                 {active ? 'Thinking' : 'Thought for ' + duration + 's'}
+                {!active && <ChevronRight className={expanded ? 'rotate-90' : ''} />}
             </button>
-            {(active || expanded) && (
-                <>
+            {open && (
+                <div className="mt-1 space-y-2 border-s-2 border-line ps-3 empty:hidden [&_div]:text-[13px]">
                     {detail?.activity
                         ?.filter((m: any) => (active ? m.source !== 'agent' : m.body !== detail?.final))
                         .map((m: any) => (
@@ -242,7 +249,7 @@ export function InlineWork({ run, writable }: any) {
                         ))}
                     {active && detail?.partial && <Body text={detail.partial} />}
                     {error && <FieldError>{error}</FieldError>}
-                </>
+                </div>
             )}
             {writable &&
                 detail?.questions

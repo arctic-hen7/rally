@@ -1,11 +1,11 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
     Bot,
-    ChevronDown,
     ChevronRight,
     Flag,
     Inbox,
     Library,
+    MessagesSquare,
     Plus,
     Search,
     Settings,
@@ -13,8 +13,9 @@ import {
     Webhook,
 } from 'lucide-react';
 import { IconButton, RowButton } from './components/controls';
-import { Avatar, Brand } from './components/identity';
+import { Avatar, Brand, StatusDot } from './components/identity';
 import { MissionNav, type ThreadSummary } from './mission-nav';
+import { kindOf, type Kind, type Place } from './place';
 
 const navigation = [
     ['Inbox', Inbox],
@@ -24,9 +25,11 @@ const navigation = [
     ['Routines', Webhook],
 ] as const;
 
+type Mission = Place & { status?: string };
 type SidebarProps = {
     topics: { slug: string; name: string }[];
-    missions: { id: string; title: string; topic: string | null; kind?: string; private?: boolean }[];
+    statuses: { id: string; color: string }[];
+    missions: Mission[];
     currentMission: { id: string; threads: ThreadSummary[] } | null;
     missionId: string;
     threadId?: string;
@@ -36,13 +39,32 @@ type SidebarProps = {
     unread: number;
     open: boolean;
     nav: (address: string) => void;
-    newMission: (topic?: string, kind?: string) => void;
+    newMission: (topic?: string, kind?: Kind) => void;
     search: () => void;
     close: () => void;
 };
 
+function Group({ title, add, children }: { title: string; add: () => void; children: ReactNode }) {
+    return (
+        <section className="group/section">
+            <header className="flex h-7 items-center justify-between ps-2.5 pe-0.5 pointer-coarse:h-11">
+                <h2 className="text-xs font-medium text-muted">{title}</h2>
+                <IconButton
+                    className="size-6! opacity-0 group-hover/section:opacity-100 focus-visible:opacity-100 pointer-coarse:size-11! pointer-coarse:opacity-100 [&>svg]:size-3.5!"
+                    title={'New ' + title.toLowerCase().replace(/s$/, '')}
+                    onClick={add}
+                >
+                    <Plus />
+                </IconButton>
+            </header>
+            <div className="grid grid-cols-[minmax(0,1fr)] gap-px">{children}</div>
+        </section>
+    );
+}
+
 export function Sidebar({
     topics,
+    statuses,
     missions,
     currentMission,
     missionId,
@@ -58,12 +80,14 @@ export function Sidebar({
     close,
 }: SidebarProps) {
     const [collapsed, setCollapsed] = useState<string[]>([]);
-    const missionRows = missions.filter((row) => (row.kind ?? 'mission') === 'mission');
-    const renderMission = (row: SidebarProps['missions'][number]) => (
+    const of = (kind: Kind) => missions.filter((row) => kindOf(row) === kind);
+    const current = (row: Mission) => page === 'Mission' && missionId === row.id;
+    const tree = (row: Mission, icon: ReactNode) => (
         <MissionNav
             key={row.id}
             mission={row}
-            active={page === 'Mission' && missionId === row.id}
+            icon={icon}
+            active={current(row)}
             thread={threadId}
             revision={revision}
             focusedThreads={currentMission?.id === row.id ? currentMission.threads : undefined}
@@ -71,6 +95,17 @@ export function Sidebar({
             openThread={(id) => nav('thread/' + id)}
         />
     );
+    const mission = (row: Mission) =>
+        tree(row, <StatusDot color={statuses.find((s) => s.id === row.status)?.color} />);
+    const empty = (label: string, kind: Kind) => (
+        <RowButton className="text-muted" onClick={() => newMission(undefined, kind)}>
+            <Plus />
+            {label}
+        </RowButton>
+    );
+    const bots = of('bot'),
+        workspaces = of('workspace'),
+        standalone = of('mission').filter((row) => !row.topic);
     return (
         <>
             {open && (
@@ -82,11 +117,11 @@ export function Sidebar({
             )}
             <aside
                 data-open={open}
-                className="safe-top fixed inset-y-0 left-0 z-40 flex min-h-0 w-64 shrink-0 flex-col border-r border-line bg-sidebar px-3 pb-[env(safe-area-inset-bottom)] ps-[max(.75rem,env(safe-area-inset-left))] max-workspace:invisible max-workspace:-translate-x-full max-workspace:transition-[translate,visibility] max-workspace:data-[open=true]:visible max-workspace:data-[open=true]:translate-x-0 [@media(max-height:480px)]:overflow-y-auto workspace:static workspace:w-[clamp(13rem,18vw,16rem)] motion-reduce:transition-none"
+                className="safe-top fixed inset-y-0 left-0 z-40 flex min-h-0 w-72 max-w-[85vw] shrink-0 flex-col border-r border-line bg-sidebar px-2 pb-[env(safe-area-inset-bottom)] ps-[max(.5rem,env(safe-area-inset-left))] max-workspace:invisible max-workspace:-translate-x-full max-workspace:transition-[translate,visibility] max-workspace:data-[open=true]:visible max-workspace:data-[open=true]:translate-x-0 [@media(max-height:480px)]:overflow-y-auto workspace:static workspace:w-[clamp(14rem,18vw,16.5rem)] motion-reduce:transition-none"
             >
-                <div className="my-2 flex min-h-12 shrink-0 items-center justify-between px-2">
+                <div className="flex h-13 shrink-0 items-center justify-between ps-2">
                     <button
-                        className="inline-flex items-center gap-2.5 text-xl font-semibold tracking-tight"
+                        className="inline-flex items-center gap-2 rounded-control text-[15px] font-semibold tracking-tight [&>img]:size-6 [&>img]:rounded-md"
                         onClick={() => nav('Missions')}
                     >
                         <Brand />
@@ -97,62 +132,60 @@ export function Sidebar({
                     </IconButton>
                 </div>
                 <button
-                    className="mb-3 flex min-h-9 w-full items-center gap-2 rounded-control border border-line bg-surface px-2.5 text-[13px] text-muted hover:bg-elevated pointer-coarse:min-h-11 [&>svg]:size-4"
+                    className="mb-2 flex min-h-8 w-full items-center gap-2 rounded-control border border-line bg-surface px-2.5 text-[13px] text-muted hover:border-control hover:text-secondary pointer-coarse:min-h-11 [&>svg]:size-4"
+                    aria-label="Search"
                     onClick={search}
                 >
                     <Search />
-                    Search <kbd className="ml-auto rounded border border-line px-1.5 text-[10px]">⌘ K</kbd>
+                    Search
+                    <kbd className="ml-auto font-sans text-[11px] text-muted/80">⌘K</kbd>
                 </button>
-                <nav className="grid gap-0.5" aria-label="Workspace">
+                <nav className="grid grid-cols-[minmax(0,1fr)] gap-px" aria-label="Workspace">
                     {navigation.map(([name, Icon]) => (
                         <RowButton
                             key={name}
-                            className="font-medium"
                             aria-current={page === name ? 'page' : undefined}
                             onClick={() => nav(name)}
                         >
                             <Icon />
                             {name}
                             {name === 'Inbox' && unread > 0 && (
-                                <span className="inline-flex min-w-5 justify-center rounded-md bg-elevated px-1.5 text-[11px] font-medium text-muted tabular-nums">
+                                <span className="ms-auto inline-flex min-w-5 justify-center rounded-full bg-accent/15 px-1.5 text-[11px] font-semibold text-accent tabular-nums">
                                     {unread}
                                 </span>
                             )}
                         </RowButton>
                     ))}
                 </nav>
-                <div className="mt-6 min-h-12 space-y-4 flex-1 overflow-y-auto overscroll-contain [@media(max-height:480px)]:flex-none [@media(max-height:480px)]:overflow-visible">
-                    {(['bot', 'workspace'] as const).map((kind) => (
-                        <section key={kind}>
-                            <div className="flex items-center justify-between px-2 text-xs font-medium text-muted">
-                                <h2 className="text-xs font-medium">
-                                    {kind === 'bot' ? 'Bot chats' : 'Workspaces'}
-                                </h2>
-                                <IconButton
-                                    title={kind === 'bot' ? 'New bot chat' : 'New workspace'}
-                                    onClick={() => newMission(undefined, kind)}
-                                >
-                                    <Plus />
-                                </IconButton>
-                            </div>
-                            {missions.filter((row) => row.kind === kind).map(renderMission)}
-                        </section>
-                    ))}
-                    <section>
-                        <div className="flex items-center justify-between px-2 text-xs font-medium text-muted">
-                            <h2 className="text-xs font-medium">Missions</h2>
-                            <IconButton title="Create mission" onClick={() => newMission()}>
-                                <Plus />
-                            </IconButton>
-                        </div>
+                <div className="-mx-2 mt-4 min-h-12 flex-1 space-y-4 overflow-y-auto overscroll-contain px-2 pb-3 [@media(max-height:480px)]:flex-none [@media(max-height:480px)]:overflow-visible">
+                    <Group title="Bot chats" add={() => newMission(undefined, 'bot')}>
+                        {bots.map((row) => (
+                            <RowButton
+                                key={row.id}
+                                title={row.title}
+                                aria-current={current(row) ? 'page' : undefined}
+                                onClick={() => nav('mission/' + row.id)}
+                            >
+                                <Avatar small agent name={row.title} />
+                                <span className="truncate">{row.title}</span>
+                            </RowButton>
+                        ))}
+                        {!bots.length && empty('Start a bot chat', 'bot')}
+                    </Group>
+                    <Group title="Workspaces" add={() => newMission(undefined, 'workspace')}>
+                        {workspaces.map((row) => tree(row, <MessagesSquare />))}
+                        {!workspaces.length && empty('Create a workspace', 'workspace')}
+                    </Group>
+                    <Group title="Missions" add={() => newMission()}>
                         {topics.map((topic) => {
-                            const rows = missionRows.filter((row) => row.topic === topic.slug);
+                            const rows = of('mission').filter((row) => row.topic === topic.slug);
                             const expanded = !collapsed.includes(topic.slug);
                             return (
-                                <div key={topic.slug}>
+                                <div key={topic.slug} className="group/topic">
                                     <div className="flex min-w-0 items-center">
                                         <RowButton
                                             compact
+                                            className="text-muted! [&>svg]:transition-transform aria-expanded:[&>svg]:rotate-90 motion-reduce:[&>svg]:transition-none"
                                             aria-expanded={expanded}
                                             onClick={() =>
                                                 setCollapsed(
@@ -162,42 +195,38 @@ export function Sidebar({
                                                 )
                                             }
                                         >
-                                            {expanded ? <ChevronDown /> : <ChevronRight />}
-                                            <span className="inline-block size-2 shrink-0 rounded-[3px] bg-violet-mark" />
-                                            <span className="truncate">{topic.name}</span>
-                                            <code
-                                                className="max-w-16 truncate font-mono text-[10px] text-muted"
-                                                title={topic.slug.toUpperCase()}
-                                            >
-                                                ({topic.slug.toUpperCase()})
-                                            </code>
+                                            <ChevronRight />
+                                            <span className="truncate font-medium">{topic.name}</span>
                                             <small
-                                                className="ml-auto text-[11px] tabular-nums text-muted"
+                                                className="ms-auto text-[11px] tabular-nums"
                                                 title="Missions"
                                             >
                                                 {rows.length}
                                             </small>
                                         </RowButton>
                                         <IconButton
+                                            className="size-6! opacity-0 group-hover/topic:opacity-100 focus-visible:opacity-100 pointer-coarse:size-11! pointer-coarse:opacity-100 [&>svg]:size-3.5!"
                                             title={'New mission in ' + topic.name}
                                             onClick={() => newMission(topic.slug)}
                                         >
                                             <Plus />
                                         </IconButton>
                                     </div>
-                                    {expanded && <div className="ms-3">{rows.map(renderMission)}</div>}
+                                    {expanded && <div className="grid grid-cols-[minmax(0,1fr)] gap-px">{rows.map(mission)}</div>}
                                 </div>
                             );
                         })}
-                        {missionRows.filter((row) => !row.topic).map(renderMission)}
-                    </section>
+                        {standalone.map(mission)}
+                        {!of('mission').length && empty('Create a mission', 'mission')}
+                    </Group>
                 </div>
                 <button
-                    className="profile -mx-3 mt-2 flex min-h-13 shrink-0 items-center gap-2.5 border-t border-line px-4 py-2.5 text-[13px] hover:bg-elevated"
+                    className="profile -mx-2 flex min-h-13 shrink-0 items-center gap-2.5 border-t border-line px-4 py-2.5 text-[13px] hover:bg-elevated"
+                    aria-current={page === 'Settings' ? 'page' : undefined}
                     onClick={() => nav('Settings')}
                 >
                     <Avatar small name={userName} />
-                    <b className="truncate">{userName}</b>
+                    <b className="truncate font-medium">{userName}</b>
                     <Settings className="ml-auto size-4 text-muted" />
                 </button>
             </aside>

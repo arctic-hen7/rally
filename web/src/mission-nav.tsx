@@ -1,11 +1,15 @@
 import { RowButton } from './components/controls';
-import { useEffect, useState } from 'react';
-import { ChevronDown, ChevronRight, LockKeyhole, MessageSquare, Star, Terminal } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { ChevronRight, MessageSquare, Terminal } from 'lucide-react';
 import { api } from './api';
+import { kindOf } from './place';
 
 export type ThreadSummary = { id: string; kind: string; title: string };
+
+// A mission or workspace in the sidebar, with its conversations on demand
 export function MissionNav({
     mission,
+    icon,
     active,
     thread,
     revision,
@@ -13,7 +17,8 @@ export function MissionNav({
     openMission,
     openThread,
 }: {
-    mission: { id: string; title: string; kind?: string; private?: boolean };
+    mission: { id: string; title: string; kind?: string };
+    icon: ReactNode;
     active: boolean;
     thread?: string;
     revision: number;
@@ -21,9 +26,14 @@ export function MissionNav({
     openMission: (id: string) => void;
     openThread: (id: string) => void;
 }) {
+    const workspace = kindOf(mission) === 'workspace';
     const [expanded, setExpanded] = useState(false);
     const [loadedThreads, setThreads] = useState<ThreadSummary[]>([]);
     const [error, setError] = useState('');
+    // A workspace is navigated through its chats, so show them while it is open
+    useEffect(() => {
+        if (active && workspace) setExpanded(true);
+    }, [active, workspace]);
     useEffect(() => {
         if (!expanded || focusedThreads) return;
         let current = true;
@@ -41,74 +51,71 @@ export function MissionNav({
             current = false;
         };
     }, [expanded, mission.id, revision, focusedThreads]);
-    const threads = focusedThreads ?? loadedThreads;
-    const groups =
-        mission.kind === 'workspace' || mission.kind === 'bot'
-            ? [{ label: 'Chats', rows: threads.filter((t) => t.kind !== 'working') }]
-            : [
-                  { label: 'Threads', rows: threads.filter((t) => t.kind === 'main' || t.kind === 'hosted') },
-                  { label: 'External sessions', rows: threads.filter((t) => t.kind === 'external') },
-              ];
+    const threads = (focusedThreads ?? loadedThreads).filter((t) => t.kind !== 'working');
+    const hosted = threads.filter((t) => t.kind !== 'external');
+    const external = threads.filter((t) => t.kind === 'external');
+    const row = (t: ThreadSummary) => (
+        <RowButton
+            key={t.id}
+            compact
+            aria-current={active && thread === t.id ? 'page' : undefined}
+            onClick={() => openThread(t.id)}
+            title={t.title}
+        >
+            {t.kind === 'external' ? <Terminal /> : <MessageSquare />}
+            <span className="truncate">{t.title}</span>
+        </RowButton>
+    );
     return (
         <div className="mission-tree">
             <div
-                data-active={active}
-                className="ms-2 flex min-w-0 items-center rounded-control text-secondary hover:bg-elevated data-[active=true]:bg-selection data-[active=true]:text-ink"
+                data-active={active && !(expanded && threads.some((t) => t.id === thread))}
+                className="group flex min-w-0 items-center rounded-control text-secondary hover:bg-hover/70 hover:text-ink data-[active=true]:bg-selection data-[active=true]:text-ink"
             >
                 <button
-                    className="grid size-6 shrink-0 place-items-center rounded-control text-muted hover:text-ink pointer-coarse:size-11 [&>svg]:size-3.5"
-                    aria-expanded={expanded}
-                    aria-label={'Show conversations in ' + mission.title}
-                    onClick={() => setExpanded(!expanded)}
-                >
-                    {expanded ? <ChevronDown /> : <ChevronRight />}
-                </button>
-                <button
-                    className="flex min-w-0 flex-1 items-center justify-between gap-1.5 rounded-control py-1.5 pe-2 text-start text-[13px] pointer-coarse:min-h-11 [&>span]:truncate [&>code]:text-[10px] [&>code]:text-muted"
+                    className="flex min-h-8 min-w-0 flex-1 items-center gap-2.5 rounded-control ps-2.5 text-start text-[13px] pointer-coarse:min-h-11"
                     title={mission.title}
                     aria-current={active ? 'page' : undefined}
                     aria-label={mission.title}
                     onClick={() => openMission(mission.id)}
                 >
-                    <span>{mission.title}</span>
-                    {mission.private && <LockKeyhole aria-label="Private" size={12} />}
-                    <code>#{mission.id.split('-').at(-1)?.replace(/^m_/, '')}</code>
+                    <span className="grid size-4 shrink-0 place-items-center text-muted [&>svg]:size-4">
+                        {icon}
+                    </span>
+                    <span className="truncate">{mission.title}</span>
+                </button>
+                <button
+                    className="me-0.5 grid size-7 shrink-0 place-items-center rounded-md text-muted opacity-0 group-hover:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100 aria-expanded:opacity-100 pointer-coarse:size-11 pointer-coarse:opacity-100 [&>svg]:size-3.5 [&>svg]:transition-transform aria-expanded:[&>svg]:rotate-90 motion-reduce:[&>svg]:transition-none"
+                    aria-expanded={expanded}
+                    aria-label={'Show conversations in ' + mission.title}
+                    onClick={() => setExpanded(!expanded)}
+                >
+                    <ChevronRight />
                 </button>
             </div>
             {expanded && (
-                <div className="my-1 ms-6 space-y-1 border-l border-line ps-2 [&_summary]:cursor-pointer [&_summary]:py-1 [&_summary]:text-xs [&_summary]:text-muted [&_summary_small]:ms-2 [&_button_span]:truncate [&_details>small]:px-2">
+                <div className="my-0.5 ms-[1.0625rem] space-y-px border-l border-line ps-1.5">
                     {error && !focusedThreads && (
-                        <small className="text-danger" role="alert">
+                        <small className="block px-2 py-1 text-danger" role="alert">
                             {error}
                         </small>
                     )}
-                    {groups.map(({ label, rows }) => (
-                        <details key={label} open={label !== 'External sessions' || undefined}>
-                            <summary>
-                                {label}
-                                <small>{rows.length}</small>
+                    {hosted.map(row)}
+                    {!hosted.length && !error && (
+                        <small className="block px-2 py-1">
+                            {workspace ? 'No chats yet' : 'No threads yet'}
+                        </small>
+                    )}
+                    {external.length > 0 && (
+                        <details className="group/external">
+                            <summary className="flex min-h-7 cursor-pointer list-none items-center gap-2 rounded-control px-2 text-xs text-muted hover:text-ink pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
+                                <ChevronRight className="size-3 transition-transform group-open/external:rotate-90 motion-reduce:transition-none" />
+                                External sessions
+                                <span className="ms-auto tabular-nums">{external.length}</span>
                             </summary>
-                            {rows.map((t) => (
-                                <RowButton
-                                    key={t.id}
-                                    compact
-                                    aria-current={active && thread === t.id ? 'page' : undefined}
-                                    onClick={() => openThread(t.id)}
-                                    title={t.title}
-                                >
-                                    {t.kind === 'main' ? (
-                                        <Star aria-label="Default thread" />
-                                    ) : t.kind === 'external' ? (
-                                        <Terminal />
-                                    ) : (
-                                        <MessageSquare />
-                                    )}
-                                    <span>{t.title}</span>
-                                </RowButton>
-                            ))}
-                            {!rows.length && <small>No sessions yet</small>}
+                            {external.map(row)}
                         </details>
-                    ))}
+                    )}
                 </div>
             )}
         </div>

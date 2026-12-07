@@ -1,41 +1,83 @@
 import { Timeline, ChatComposer } from './chat';
 import { gitRequestHelp, TransportLabel } from './git-routing';
-import { AccessRequest, AgentAccess, ModelPicker } from './chat-options';
-import { SecretsPanel } from './access';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { AccessRequest, ModelPicker } from './chat-options';
+import { MissionDetails } from './mission-details';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
     Activity,
     Bell,
     Check,
     ChevronDown,
-    PencilLine,
-    Flag,
     GitBranch,
     GitFork,
-    LockKeyhole,
-    X,
     Info,
-    Layers,
+    LockKeyhole,
     MessageSquare,
     PanelRight,
-    PanelRightClose,
+    PencilLine,
     Plus,
     SquarePen,
     Star,
     Terminal,
     Users,
+    X,
 } from 'lucide-react';
 import { api } from './api';
-import { choice, options, required } from './forms';
+import { choice, required } from './forms';
 import { Avatar, StatusDot } from './components/identity';
-import { IconButton, Actions, Button, RowButton } from './components/controls';
-import { FieldError, Section, Panel, PanelBody, PanelHeader, Notice } from './components/layout';
+import { IconButton, Button, RowButton } from './components/controls';
+import { Crumb, FieldError, Notice, Panel, PanelHeader, TopBar } from './components/layout';
+import { When } from './components/time';
 import { Working } from './work';
+import { composerPlaceholder, kindOf, nounsFor, placeKey } from './place';
 
-function ThreadMenu({ children }: { children: ReactNode }) {
+const live = ['working', 'queued', 'interrupted', 'stopping', 'continuing'];
+const desktop = () => window.matchMedia('(min-width:761px)').matches;
+
+// A dropdown anchored under its trigger, closed by Escape or by focus leaving it
+function Menu({
+    label,
+    trigger,
+    className = '',
+    children,
+}: {
+    label: string;
+    trigger: (props: { 'aria-expanded': boolean; onClick: () => void }) => ReactNode;
+    className?: string;
+    children: (close: () => void) => ReactNode;
+}) {
+    const [open, setOpen] = useState(false);
+    const popover = useRef<HTMLDivElement>(null);
+    const close = () => setOpen(false);
+    // Keep the menu inside the conversation, which may sit beside a pane or on a phone
+    useLayoutEffect(() => {
+        const menu = popover.current;
+        if (!menu) return;
+        const bounds = (menu.closest('.conversation') ?? document.body).getBoundingClientRect();
+        const rect = menu.getBoundingClientRect();
+        const shift = Math.min(0, bounds.right - 8 - rect.right) || Math.max(0, bounds.left + 8 - rect.left);
+        menu.style.translate = `${shift}px 0`;
+    }, [open]);
     return (
-        <div className="popover absolute top-full left-3 z-10 mt-1 max-h-[38dvh] w-64 max-w-[calc(100%-1.5rem)] overflow-y-auto overscroll-contain rounded-panel border border-control bg-elevated p-1.5 shadow-panel @min-[720px]/chat:left-0 @min-[720px]/chat:max-w-none">
-            {children}
+        <div
+            className={`relative flex min-w-0 ${className}`}
+            onBlur={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget)) close();
+            }}
+            onKeyDown={(e) => {
+                if (e.key === 'Escape') close();
+            }}
+        >
+            {trigger({ 'aria-expanded': open, onClick: () => setOpen(!open) })}
+            {open && (
+                <div
+                    ref={popover}
+                    aria-label={label}
+                    className="popover absolute top-full z-20 mt-1 max-h-[45dvh] w-64 max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain rounded-panel border border-control bg-elevated p-1 shadow-panel [&_button]:w-full"
+                >
+                    {children(close)}
+                </div>
+            )}
         </div>
     );
 }
@@ -48,7 +90,7 @@ export function Mission({
     edit,
     act,
     refresh,
-    selectThread,
+    nav,
     run,
     setRun,
     details,
@@ -57,9 +99,6 @@ export function Mission({
     overview = false,
     sidePane = false,
 }: any) {
-    const [threads, setThreads] = useState(false),
-        [external, setExternal] = useState(false),
-        [allExternal, setAllExternal] = useState(false);
     const [body, setBody] = useState(''),
         [picked, setPicked] = useState<any[]>([]),
         [refs, setRefs] = useState<any[]>([]),
@@ -67,38 +106,33 @@ export function Mission({
         [error, setError] = useState(''),
         [busy, setBusy] = useState(false);
     const [members, setMembers] = useState<any[]>([]);
-    const [membershipNotice, setMembershipNotice] = useState('');
-    const tid = t.thread.id;
-    const chat = m.kind === 'workspace' || m.kind === 'bot';
-    const label = chat ? 'chat' : 'thread';
-    const place = m.kind === 'workspace' ? 'workspace' : 'mission';
-    const writable = t.thread.kind !== 'external' && (!chat || t.thread.creator === me.id);
     const [sides, setSides] = useState<{ id: string; title: string }[]>([]);
     const [side, setSide] = useState('');
-    const [forkMenu, setForkMenu] = useState(false);
     const [invite, setInvite] = useState('');
-    useEffect(() => {
-        setSide('');
-        setSides([]);
-        setInvite('');
-    }, [tid]);
-    async function fork(ephemeral: boolean) {
-        setForkMenu(false);
-        const r = await act(ephemeral ? 'thread.side' : 'thread.fork', { thread: tid });
-        if (!r) return;
-        if (!ephemeral) return selectThread(r.id);
-        setSides((prev) => [...prev, { id: r.id, title: 'Side chat ' + (prev.length + 1) }]);
-        setSide(r.id);
-    }
+    const tid = t.thread.id;
+    const kind = kindOf(m);
+    const nouns = nounsFor(m);
+    const chat = kind !== 'mission';
+    const label = nouns.conversation;
+    const writable = t.thread.kind !== 'external' && (!chat || t.thread.creator === me.id);
+    const openThread = (id: string) => nav('thread/' + id);
     useEffect(() => {
         setBody('');
         setPicked([]);
         setRefs([]);
         setConfirm(false);
         setError('');
-        setThreads(false);
-        setExternal(false);
+        setSide('');
+        setSides([]);
+        setInvite('');
     }, [tid]);
+    async function fork(ephemeral: boolean) {
+        const r = await act(ephemeral ? 'thread.side' : 'thread.fork', { thread: tid });
+        if (!r) return;
+        if (!ephemeral) return openThread(r.id);
+        setSides((prev) => [...prev, { id: r.id, title: 'Side chat ' + (prev.length + 1) }]);
+        setSide(r.id);
+    }
     useEffect(() => {
         let keep = true;
         api('member.list', { mission: m.id })
@@ -121,9 +155,10 @@ export function Mission({
                       (a.introduce || members.some((m) => m.id === a.id)),
               ),
           ];
+    const agentName = sessionAgents[0]?.name ?? all.agents.find((a: any) => a.id === m.agent)?.name;
     const mentionable = [
         ...agents.map((x: any) => ({ ...x, kind: 'agent' })),
-        ...(m.kind === 'bot' ? [] : all.people),
+        ...(kind === 'bot' ? [] : all.people),
     ];
     const explicit = mentionable.filter((x) =>
         body.match(
@@ -139,18 +174,11 @@ export function Mission({
         ).values(),
     );
     const links = refs.filter((x) => body.includes(x.display));
-    const active = t.runs.filter((r: any) =>
-        ['working', 'queued', 'interrupted', 'stopping', 'continuing'].includes(r.status),
-    );
+    const active = t.runs.filter((r: any) => live.includes(r.status));
     const observed = useRef('');
     useEffect(() => {
         const latest = active[0]?.id;
-        if (
-            !chat &&
-            latest &&
-            latest !== observed.current &&
-            window.matchMedia('(min-width:761px)').matches
-        ) {
+        if (!chat && latest && latest !== observed.current && desktop()) {
             observed.current = latest;
             if (!run) {
                 setRun(latest);
@@ -230,7 +258,7 @@ export function Mission({
             setPicked([]);
             setRefs([]);
             setConfirm(false);
-            if (!chat && r.runs?.length && window.matchMedia('(min-width:761px)').matches) {
+            if (!chat && r.runs?.length && desktop()) {
                 setRun(r.runs[0]);
                 setDetails(false);
             }
@@ -245,18 +273,16 @@ export function Mission({
         setRun(rid);
         setDetails(false);
     };
-    const openThread = (id: string) => {
-        setThreads(false);
-        selectThread(id);
+    const showDetails = () => {
+        setRun('');
+        setDetails(true);
     };
-    const ext = m.threads.filter((x: any) => x.kind === 'external');
-    const resources = {
-        mission: m.id,
-        missions: all.missions,
-        threads: m.threads.filter((t: any) => t.kind !== 'working'),
-        agents: all.agents.filter((a: any) => a.creator === me.id || me.owner || me.admin),
-        skills: all.skills.filter((s: any) => s.creator === me.id || me.owner || me.admin),
+    const toggleDetails = () => {
+        setRun('');
+        setDetails(!details || !!run);
     };
+    const conversations = m.threads.filter((x: any) => x.kind !== 'working');
+    const ext = conversations.filter((x: any) => x.kind === 'external');
     const takeOver = (repo: any) =>
         edit({
             title: 'Take over ' + (repo.read_only ? repo.remote : repo.name),
@@ -265,7 +291,6 @@ export function Mission({
             fields: [{ key: 'connection', label: 'Git connection', type: 'git-access' }],
             submit: 'Use my Git access',
         });
-    const readOnlyRepos = m.read_only_repos || [];
     const attach = (remote?: string) =>
         edit({
             title: 'Attach read-only repository',
@@ -275,7 +300,7 @@ export function Mission({
                 required('remote', 'Repository URL'),
                 { key: 'connection', label: 'Git connection', type: 'git-access' },
             ],
-            submit: 'Add to ' + place + ' (read-only)',
+            submit: 'Add to ' + nouns.place + ' (read-only)',
         });
     const conflicts = m.repos.filter(
         (r: any) =>
@@ -306,7 +331,7 @@ export function Mission({
     const newThread = async () => {
         if (chat) {
             const result = await act('thread.create', { mission: m.id });
-            if (result) selectThread(result.id);
+            if (result) openThread(result.id);
         } else
             edit({
                 title: 'New thread',
@@ -316,6 +341,29 @@ export function Mission({
                 submit: 'Create thread',
             });
     };
+    const editMission = () =>
+        edit({
+            title: 'Edit mission',
+            op: 'mission.update',
+            initial: { mission: m.id, title: m.title, description: m.description },
+            fields: [
+                required('title', 'Mission title'),
+                { key: 'description', label: 'Description', type: 'area' },
+            ],
+        });
+    const subscribe = () =>
+        edit({
+            title: (chat ? 'Chat' : 'Thread') + ' notifications',
+            op: 'thread.subscribe',
+            initial: { thread: tid, mode: t.subscription },
+            fields: [
+                choice('mode', 'Notify me about', [
+                    { value: 'participating', label: 'Mentions and my agent runs' },
+                    { value: 'all', label: 'All messages' },
+                    { value: 'muted', label: `Muted ${label} activity` },
+                ]),
+            ],
+        });
     const shareNotice = invite && (
         <Notice tone="warning">
             Inviting another person gives admins and invited users access to the history.
@@ -337,295 +385,273 @@ export function Mission({
             <Button onClick={() => setInvite('')}>Cancel</Button>
         </Notice>
     );
+    const lock = m.private && kind !== 'bot' && (
+        <LockKeyhole aria-label="Private" className="size-3.5 shrink-0 text-muted" />
+    );
+    // Forks of a bot chat aren't in the sidebar, so the title switches between them
+    const otherChats = conversations.filter((x: any) => x.id !== tid);
+    const title =
+        kind === 'bot' ? (
+            <>
+                {t.thread.kind !== 'main' && <Crumb onClick={() => nav('mission/' + m.id)}>{m.title}</Crumb>}
+                <Avatar small agent name={m.title} />
+                <h1>{t.thread.kind === 'main' ? m.title : t.thread.title}</h1>
+                {agentName && t.thread.kind === 'main' && (
+                    <span className="truncate max-sm:hidden">@{agentName}</span>
+                )}
+                {otherChats.length > 0 && (
+                    <Menu
+                        label="Conversations"
+                        trigger={(props) => (
+                            <IconButton title="Other conversations" className="size-7!" {...props}>
+                                <ChevronDown />
+                            </IconButton>
+                        )}
+                    >
+                        {(close) =>
+                            conversations.map((x: any) => (
+                                <RowButton
+                                    key={x.id}
+                                    onClick={() => {
+                                        close();
+                                        openThread(x.id);
+                                    }}
+                                >
+                                    {x.kind === 'main' ? <Star /> : <GitFork />}
+                                    <span className="truncate">{x.kind === 'main' ? m.title : x.title}</span>
+                                    {x.id === tid && <Check className="ms-auto text-accent!" />}
+                                </RowButton>
+                            ))
+                        }
+                    </Menu>
+                )}
+            </>
+        ) : kind === 'workspace' ? (
+            overview ? (
+                <>
+                    <h1>{m.title}</h1>
+                    {lock}
+                </>
+            ) : (
+                <>
+                    <Crumb onClick={() => nav('mission/' + m.id)}>{m.title}</Crumb>
+                    <h1>{t.thread.title}</h1>
+                </>
+            )
+        ) : (
+            <>
+                <Crumb onClick={() => nav('Missions')}>Missions</Crumb>
+                {m.topic && <Crumb>{all.topics.find((x: any) => x.slug === m.topic)?.name ?? m.topic}</Crumb>}
+                <code className="shrink-0 text-xs text-secondary">{placeKey(m.id)}</code>
+            </>
+        );
+    const actions = (
+        <>
+            {!overview && (
+                <IconButton title={(chat ? 'Chat' : 'Thread') + ' notifications'} onClick={subscribe}>
+                    <Bell />
+                </IconButton>
+            )}
+            {!overview && (
+                <Menu
+                    label={'Fork ' + label}
+                    className="[&>.popover]:end-0 [&>.popover]:w-56"
+                    trigger={(props) => (
+                        <IconButton title={'Fork ' + label} {...props}>
+                            <GitFork />
+                        </IconButton>
+                    )}
+                >
+                    {(close) => (
+                        <>
+                            <RowButton
+                                onClick={() => {
+                                    close();
+                                    fork(true);
+                                }}
+                            >
+                                Ephemeral side chat
+                            </RowButton>
+                            <RowButton
+                                onClick={() => {
+                                    close();
+                                    fork(false);
+                                }}
+                            >
+                                Fork {label}
+                            </RowButton>
+                        </>
+                    )}
+                </Menu>
+            )}
+            <IconButton title={nouns.details} aria-pressed={details && !run} onClick={toggleDetails}>
+                <PanelRight />
+            </IconButton>
+        </>
+    );
+    const status = all.statuses.find((s: any) => s.id === m.status);
     return (
         <div className="flex min-h-0 min-w-0 flex-1">
             <section className="conversation @container/chat flex min-h-0 min-w-0 flex-1 flex-col [--gutter:clamp(1rem,3vw,2.5rem)]">
-                {(!chat || overview) && (
-                    <header className="safe-x grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 max-h-[40dvh] shrink overflow-y-auto pt-4 pb-3 wrap-anywhere @min-[600px]/chat:pt-6 [@media(max-height:480px)]:max-h-[24dvh]">
-                        <span className="col-start-1 row-start-1 [@media(max-height:480px)]:row-start-2 inline-flex items-center gap-1.5 font-mono text-[11px] tracking-wide text-accent">
-                            <Flag size={14} />
-                            {m.id.toUpperCase()}
-                        </span>
-                        <div className="col-start-2 row-start-1 row-span-2 self-start">
-                            <Actions>
-                                <IconButton
-                                    title={overview ? 'Workspace details' : 'Mission details'}
-                                    onClick={() => {
-                                        setRun('');
-                                        setDetails(!details);
-                                    }}
-                                >
-                                    <PanelRight />
-                                </IconButton>
-                                <IconButton
-                                    title={'Edit ' + place}
-                                    onClick={() =>
-                                        edit({
-                                            title: 'Edit ' + place,
-                                            op: 'mission.update',
-                                            initial: {
-                                                mission: m.id,
-                                                title: m.title,
-                                                description: m.description,
-                                            },
-                                            fields: [
-                                                required(
-                                                    'title',
-                                                    overview ? 'Workspace title' : 'Mission title',
-                                                ),
-                                                { key: 'description', label: 'Description', type: 'area' },
-                                            ],
-                                        })
-                                    }
-                                >
+                {!sidePane && <TopBar actions={actions}>{title}</TopBar>}
+                {kind === 'mission' && !sidePane && (
+                    <div className="max-h-[40dvh] shrink overflow-y-auto border-b border-line [@media(max-height:480px)]:max-h-[24dvh]">
+                        <header className="safe-x mx-auto box-content max-w-thread pt-5 pb-1 wrap-anywhere">
+                            <div className="flex items-start gap-2">
+                                <h1 className="min-w-0 flex-1 text-[clamp(1.25rem,2.6cqi,1.6rem)]">
+                                    {m.private && (
+                                        <LockKeyhole
+                                            aria-label="Private"
+                                            className="me-1.5 inline size-4 text-muted"
+                                        />
+                                    )}
+                                    {m.title}
+                                </h1>
+                                <IconButton title="Edit mission" onClick={editMission}>
                                     <PencilLine />
                                 </IconButton>
-                            </Actions>
-                        </div>
-                        <h1 className="col-start-1 row-start-2 mt-1 text-[clamp(1.35rem,3cqi,1.9rem)] [@media(max-height:480px)]:row-start-1">
-                            {m.private && <LockKeyhole aria-label="Private" className="me-1 inline size-4" />}
-                            {m.title}
-                        </h1>
-                        {m.description && (
-                            <p className="col-span-full mt-1.5 text-secondary">{m.description}</p>
-                        )}
-                        <div className="col-span-full mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
-                            <label className="relative inline-flex min-w-0 max-w-full items-center [&>i]:pointer-events-none [&>i]:absolute [&>i]:left-2">
-                                <StatusDot
-                                    color={all.statuses.find((s: any) => s.id === m.status)?.color || 'slate'}
-                                />
-                                <select
-                                    className="max-w-full cursor-pointer rounded-full border border-line bg-surface py-1 pe-1 ps-5.5 text-xs text-secondary [field-sizing:content] pointer-coarse:min-h-11 pointer-coarse:text-base"
-                                    aria-label="Mission status"
-                                    value={m.status}
-                                    onChange={(e) =>
-                                        act('mission.update', { mission: m.id, status: e.target.value })
-                                    }
-                                >
-                                    {all.statuses.map((s: any) => (
-                                        <option key={s.id} value={s.id}>
-                                            {s.name}
-                                        </option>
-                                    ))}
-                                </select>
-                            </label>
-                            <Button
-                                tone="quiet"
-                                onClick={() => {
-                                    setDetails(true);
-                                    setRun('');
-                                }}
+                            </div>
+                            {m.description && <p className="mt-1 text-secondary">{m.description}</p>}
+                            <div className="mt-3 flex flex-wrap items-center gap-x-1 gap-y-1 text-muted">
+                                <label className="relative me-1 inline-flex min-w-0 max-w-full items-center [&>i]:pointer-events-none [&>i]:absolute [&>i]:left-2.5">
+                                    <StatusDot color={status?.color || 'slate'} />
+                                    <select
+                                        className="max-w-full cursor-pointer rounded-full border border-line bg-surface py-1 pe-2 ps-6 text-xs text-secondary hover:border-control [field-sizing:content] pointer-coarse:min-h-11 pointer-coarse:text-base"
+                                        aria-label="Mission status"
+                                        value={m.status}
+                                        onChange={(e) =>
+                                            act('mission.update', { mission: m.id, status: e.target.value })
+                                        }
+                                    >
+                                        {all.statuses.map((s: any) => (
+                                            <option key={s.id} value={s.id}>
+                                                {s.name}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </label>
+                                <Button tone="quiet" className="px-2" onClick={showDetails}>
+                                    <Users />
+                                    {members.length} {members.length === 1 ? 'member' : 'members'}
+                                </Button>
+                                <Button tone="quiet" className="px-2" onClick={showDetails}>
+                                    <GitBranch />
+                                    {m.repos.length} {m.repos.length === 1 ? 'repository' : 'repositories'}
+                                </Button>
+                            </div>
+                        </header>
+                        <nav
+                            aria-label="Threads"
+                            className="thread-bar safe-x mx-auto box-content flex min-h-10 max-w-thread items-stretch gap-4"
+                        >
+                            <Menu
+                                label="Threads"
+                                className="max-w-[60%]"
+                                trigger={(props) => (
+                                    <button
+                                        className="tab active flex min-w-0 items-center gap-1.5 border-b-2 border-accent px-0.5 text-[13px] font-medium text-ink [&>svg]:size-3.5 [&>svg]:shrink-0"
+                                        aria-label={t.thread.title}
+                                        aria-description={
+                                            t.thread.kind === 'main' ? 'Default thread' : undefined
+                                        }
+                                        {...props}
+                                    >
+                                        {t.thread.kind === 'external' ? <Terminal /> : <MessageSquare />}
+                                        <span className="truncate">{t.thread.title}</span>
+                                        {t.thread.kind === 'main' && (
+                                            <Star className="default-star size-3! fill-current text-amber-mark">
+                                                <title>Default thread</title>
+                                            </Star>
+                                        )}
+                                        <ChevronDown className="text-muted" />
+                                    </button>
+                                )}
                             >
-                                <Users />
-                                {members.length} {members.length === 1 ? 'member' : 'members'}
-                            </Button>
-                            <span className="text-muted/50">·</span>
-                            <Button
-                                tone="quiet"
-                                onClick={() => {
-                                    setDetails(true);
-                                    setRun('');
-                                }}
-                            >
-                                <GitBranch />
-                                {m.repos.length} {m.repos.length === 1 ? 'repository' : 'repositories'}
-                            </Button>
-                        </div>
-                    </header>
+                                {(close) => (
+                                    <>
+                                        {conversations
+                                            .filter((x: any) => ['main', 'hosted'].includes(x.kind))
+                                            .map((x: any) => (
+                                                <RowButton
+                                                    key={x.id}
+                                                    onClick={() => {
+                                                        close();
+                                                        openThread(x.id);
+                                                    }}
+                                                >
+                                                    <MessageSquare />
+                                                    <span className="truncate">{x.title}</span>
+                                                    {x.kind === 'main' && (
+                                                        <Star className="default-star size-3! fill-current text-amber-mark!">
+                                                            <title>Default thread</title>
+                                                        </Star>
+                                                    )}
+                                                    {x.id === tid && (
+                                                        <Check className="ms-auto text-accent!" />
+                                                    )}
+                                                </RowButton>
+                                            ))}
+                                        <hr className="my-1 border-line" />
+                                        <RowButton
+                                            onClick={() => {
+                                                close();
+                                                newThread();
+                                            }}
+                                        >
+                                            <Plus />
+                                            New thread
+                                        </RowButton>
+                                        <RowButton
+                                            onClick={() => {
+                                                close();
+                                                edit({
+                                                    title: 'Rename thread',
+                                                    op: 'thread.rename',
+                                                    initial: { thread: tid, title: t.thread.title },
+                                                    fields: [required('title', 'Title')],
+                                                });
+                                            }}
+                                        >
+                                            <SquarePen />
+                                            Rename current thread
+                                        </RowButton>
+                                    </>
+                                )}
+                            </Menu>
+                            <ExternalSessions sessions={ext} open={openThread} />
+                        </nav>
+                    </div>
                 )}
                 {overview ? (
-                    <div className="safe-x flex-1 overflow-auto py-4">
-                        <Section
-                            title="Chats"
-                            action={
-                                <Button onClick={newThread}>
+                    <div className="safe-x flex-1 overflow-auto">
+                        <div className="mx-auto max-w-thread py-6">
+                            {m.description && <p className="mb-6 text-secondary">{m.description}</p>}
+                            <header className="mb-2 flex items-center justify-between gap-2">
+                                <h2 className="text-sm font-semibold">Chats</h2>
+                                <Button tone="primary" onClick={newThread}>
                                     <Plus />
                                     New chat
                                 </Button>
-                            }
-                        >
-                            {m.threads
-                                .filter((x: any) => x.kind !== 'working')
-                                .map((x: any) => (
-                                    <RowButton key={x.id} onClick={() => selectThread(x.id)}>
-                                        <MessageSquare />
-                                        {x.title}
+                            </header>
+                            <div className="grid gap-px">
+                                {conversations.map((x: any) => (
+                                    <RowButton key={x.id} className="py-2.5" onClick={() => openThread(x.id)}>
+                                        {x.kind === 'external' ? <Terminal /> : <MessageSquare />}
+                                        <span className="truncate text-sm text-ink">{x.title}</span>
+                                        {x.creator && x.creator !== me.id && (
+                                            <small className="truncate">
+                                                {all.people.find((p: any) => p.id === x.creator)?.name}
+                                            </small>
+                                        )}
+                                        <When className="ms-auto" date={x.created} />
                                     </RowButton>
                                 ))}
-                        </Section>
-                        {shareNotice}
+                            </div>
+                            {shareNotice}
+                        </div>
                     </div>
                 ) : (
                     <>
-                        <div className="thread-bar safe-x relative flex min-h-11 shrink-0 items-stretch gap-2 border-y border-line bg-surface/30 @min-[600px]/chat:gap-4 [&>button]:ms-auto [&>button]:self-center">
-                            {!chat && (
-                                <>
-                                    <div className="flex min-w-0 first:max-w-[45%] @min-[720px]/chat:relative">
-                                        <button
-                                            className="tab active flex min-w-0 items-center gap-1.5 border-b-2 border-accent px-1 text-xs font-medium text-ink [&>svg]:size-3.5 [&>svg]:shrink-0"
-                                            aria-expanded={threads}
-                                            aria-label={t.thread.title}
-                                            aria-description={
-                                                t.thread.kind === 'main' ? 'Default thread' : undefined
-                                            }
-                                            onClick={() => {
-                                                setThreads(!threads);
-                                                setExternal(false);
-                                            }}
-                                        >
-                                            <MessageSquare />
-                                            <span className="truncate">{t.thread.title}</span>
-                                            {t.thread.kind === 'main' && (
-                                                <Star className="default-star size-3! fill-current text-amber-mark">
-                                                    <title>Default thread</title>
-                                                </Star>
-                                            )}
-                                            <ChevronDown size={13} />
-                                        </button>
-                                        {threads && (
-                                            <ThreadMenu>
-                                                {m.threads
-                                                    .filter((x: any) => ['main', 'hosted'].includes(x.kind))
-                                                    .map((x: any) => (
-                                                        <RowButton
-                                                            key={x.id}
-                                                            onClick={() => openThread(x.id)}
-                                                        >
-                                                            <MessageSquare />
-                                                            {x.title}
-                                                            {x.kind === 'main' && (
-                                                                <Star className="default-star size-3! fill-current text-amber-mark">
-                                                                    <title>Default thread</title>
-                                                                </Star>
-                                                            )}
-                                                            {x.id === tid && <Check />}
-                                                        </RowButton>
-                                                    ))}
-                                                <RowButton onClick={newThread}>
-                                                    <Plus />
-                                                    New thread
-                                                </RowButton>
-                                                <RowButton
-                                                    onClick={() =>
-                                                        edit({
-                                                            title: 'Rename thread',
-                                                            op: 'thread.rename',
-                                                            initial: { thread: tid, title: t.thread.title },
-                                                            fields: [required('title', 'Title')],
-                                                        })
-                                                    }
-                                                >
-                                                    <SquarePen />
-                                                    Rename current thread
-                                                </RowButton>
-                                            </ThreadMenu>
-                                        )}
-                                    </div>
-                                    <div className="flex min-w-0 first:max-w-[45%] @min-[720px]/chat:relative">
-                                        <button
-                                            className="tab flex min-w-0 items-center gap-1.5 px-1 text-xs text-muted hover:text-ink aria-expanded:text-ink [&>svg]:size-3.5 [&>svg]:shrink-0"
-                                            aria-expanded={external}
-                                            onClick={() => {
-                                                setExternal(!external);
-                                                setThreads(false);
-                                            }}
-                                        >
-                                            <Terminal />
-                                            <span className="truncate">External sessions</span>
-                                            <span className="inline-flex min-w-5 justify-center rounded-md bg-elevated px-1.5 text-[11px] font-medium text-muted tabular-nums">
-                                                {ext.length}
-                                            </span>
-                                        </button>
-                                        {external && (
-                                            <ThreadMenu>
-                                                <strong className="block px-2 py-1.5 text-xs">
-                                                    External sessions
-                                                </strong>
-                                                {!ext.length && (
-                                                    <p className="p-2 text-xs text-muted">
-                                                        Open this mission locally to capture a session.
-                                                    </p>
-                                                )}
-                                                {ext.slice(0, allExternal ? undefined : 5).map((x: any) => (
-                                                    <RowButton
-                                                        key={x.id}
-                                                        onClick={() => {
-                                                            openThread(x.id);
-                                                            setExternal(false);
-                                                        }}
-                                                    >
-                                                        <Terminal />
-                                                        {x.title}
-                                                    </RowButton>
-                                                ))}
-                                                {ext.length > 5 && (
-                                                    <RowButton onClick={() => setAllExternal(!allExternal)}>
-                                                        {allExternal ? 'Show recent' : 'See all'}
-                                                    </RowButton>
-                                                )}
-                                            </ThreadMenu>
-                                        )}
-                                    </div>
-                                    <div className="flex-1" />
-                                </>
-                            )}
-                            {chat && (
-                                <div className="flex min-w-0 flex-1 items-center gap-2">
-                                    {m.private && (
-                                        <LockKeyhole className="size-4 shrink-0" aria-label="Private" />
-                                    )}
-                                    <h1 className="truncate text-base">
-                                        {m.kind === 'bot' && t.thread.kind === 'main'
-                                            ? m.title
-                                            : t.thread.title}
-                                    </h1>
-                                    <IconButton title="Chat settings" onClick={() => setDetails(!details)}>
-                                        <PanelRight />
-                                    </IconButton>
-                                </div>
-                            )}
-                            {!sidePane && (
-                                <div className="relative flex items-center">
-                                    <IconButton
-                                        title={'Fork ' + label}
-                                        aria-expanded={forkMenu}
-                                        onClick={() => setForkMenu(!forkMenu)}
-                                    >
-                                        <GitFork />
-                                    </IconButton>
-                                    {forkMenu && (
-                                        <div className="absolute end-0 top-full z-10 w-48 rounded-panel border border-control bg-elevated p-1 shadow-panel">
-                                            <RowButton onClick={() => fork(true)}>
-                                                Ephemeral side chat
-                                            </RowButton>
-                                            <RowButton onClick={() => fork(false)}>Fork {label}</RowButton>
-                                        </div>
-                                    )}
-                                </div>
-                            )}
-                            <IconButton
-                                title={chat ? 'Chat notifications' : 'Thread subscriptions'}
-                                onClick={() =>
-                                    edit({
-                                        title: chat ? 'Chat notifications' : 'Thread notifications',
-                                        op: 'thread.subscribe',
-                                        initial: { thread: tid, mode: t.subscription },
-                                        fields: [
-                                            choice('mode', 'Notify me about', [
-                                                {
-                                                    value: 'participating',
-                                                    label: 'Mentions and my agent runs',
-                                                },
-                                                { value: 'all', label: 'All messages' },
-                                                { value: 'muted', label: 'Muted thread activity' },
-                                            ]),
-                                        ],
-                                    })
-                                }
-                            >
-                                <Bell />
-                            </IconButton>
-                        </div>
                         <Timeline
                             key={tid}
                             focusMessage={focusMessage}
@@ -638,13 +664,21 @@ export function Mission({
                             active={active}
                             user={me.id}
                             openRun={showRun}
+                            empty={
+                                kind === 'bot'
+                                    ? `Ask ${m.title} anything. This conversation keeps going, so it can pick up where you left off.`
+                                    : chat
+                                      ? 'Send a message to start this chat.'
+                                      : 'Send a message or mention an agent in this mission.'
+                            }
                         />
                         {writable && (
                             <ChatComposer
-                                title={t.thread.title}
+                                placeholder={composerPlaceholder(m, t.thread, agentName)}
                                 value={body}
                                 disabled={busy || !body.trim() || !writable || needsConfirm}
                                 suggestions={candidates}
+                                mentions={kind !== 'bot'}
                                 insertPrefix={(prefix) =>
                                     setBody(
                                         (current) =>
@@ -660,7 +694,7 @@ export function Mission({
                                 options={
                                     <>
                                         <IconButton
-                                            title={'Attach repository to ' + place}
+                                            title={'Attach repository to ' + nouns.place}
                                             onClick={() => attach()}
                                         >
                                             <GitBranch />
@@ -676,6 +710,7 @@ export function Mission({
                                         {!!sides.length && (
                                             <select
                                                 aria-label="Side chats"
+                                                className="rounded-control bg-transparent px-2 py-1 text-[13px] text-muted hover:bg-hover"
                                                 value={side}
                                                 onChange={(e) => setSide(e.target.value)}
                                             >
@@ -696,6 +731,7 @@ export function Mission({
                                     else setPicked([...picked, item]);
                                     setConfirm(false);
                                 }}
+                                footer={!m.private && 'Admins and invited users can see all messages.'}
                             >
                                 {shareNotice}
                                 {(t.requests || [])
@@ -739,7 +775,7 @@ export function Mission({
                                             Git read access requested for <b>{remote}</b>{' '}
                                             <TransportLabel url={remote} />
                                         </span>
-                                        <details className="open:basis-full [&>summary]:inline-flex [&>summary>svg]:size-4 [&>span]:block [&>span]:mt-1 [&>span]:rounded-control [&>span]:bg-sidebar [&>span]:p-2">
+                                        <details className="open:basis-full [&>summary]:inline-flex [&>summary>svg]:size-4 [&>span]:mt-1 [&>span]:block [&>span]:rounded-control [&>span]:bg-sidebar [&>span]:p-2">
                                             <summary
                                                 title={gitRequestHelp}
                                                 aria-label="About this repository request"
@@ -749,7 +785,7 @@ export function Mission({
                                             <span>{gitRequestHelp}</span>
                                         </details>
                                         <Button onClick={() => attach(remote)}>
-                                            Add to {place} (read-only)
+                                            Add to {nouns.place} (read-only)
                                         </Button>
                                         <Button
                                             onClick={() => act('repo.dismiss', { mission: m.id, remote })}
@@ -758,7 +794,7 @@ export function Mission({
                                         </Button>
                                     </Notice>
                                 ))}
-                                {[...m.repos, ...readOnlyRepos]
+                                {[...m.repos, ...(m.read_only_repos || [])]
                                     .filter((r: any) => r.needs_transfer)
                                     .map((r: any) => (
                                         <Notice tone="warning" key={r.name}>
@@ -792,9 +828,9 @@ export function Mission({
                                         <Users />
                                         <span>
                                             Give {fresh.map((x: any) => x.name).join(', ')} access to the
-                                            entire mission history?
+                                            entire {nouns.place} history?
                                             {fresh.some((x: any) => x.private) &&
-                                                ' Everyone in this mission will also be able to use the invited private agent and any secrets the agent has.'}
+                                                ` Everyone in this ${nouns.place} will also be able to use the invited private agent and any secrets the agent has.`}
                                         </span>
                                         <Button onClick={() => setConfirm(true)}>
                                             {confirm
@@ -807,38 +843,33 @@ export function Mission({
                                 )}
                                 {addedAgent && (
                                     <Notice>
-                                        This thread will include multiple agents. You can also start a
-                                        separate thread.
+                                        This {label} will include multiple agents. You can also start a
+                                        separate {label}.
                                     </Notice>
                                 )}
                                 {links.length > 0 && (
                                     <Notice>
-                                        Referenced context can be shared with all current and future mission
-                                        members.
+                                        Referenced context can be shared with all current and future{' '}
+                                        {nouns.place} members.
                                     </Notice>
                                 )}
                                 {error && <FieldError>{error}</FieldError>}
                             </ChatComposer>
                         )}
-                        {!writable && m.kind === 'workspace' && !sidePane && (
-                            <div className="safe-x py-2 text-center">
+                        {!writable && kind === 'workspace' && !sidePane && (
+                            <div className="safe-x safe-bottom flex justify-center pt-2">
                                 <Button onClick={() => fork(false)}>
                                     <GitFork />
                                     Fork chat
                                 </Button>
                             </div>
                         )}
-                        {!m.private && (
-                            <p className="mb-2 text-center text-[11px] text-muted">
-                                Admins and invited users can see all messages.
-                            </p>
-                        )}
                     </>
                 )}
             </section>
             {side && !sidePane && (
                 <SideConversation
-                    {...{ m, all, me, edit, act, refresh, selectThread }}
+                    {...{ m, all, me, edit, act, refresh, nav }}
                     id={side}
                     tick={t}
                     close={() => setSide('')}
@@ -848,325 +879,74 @@ export function Mission({
                 <Working key={run} id={run} close={() => setRun('')} refresh={refresh} />
             ) : (
                 details && (
-                    <Panel>
-                        <PanelHeader>
-                            <Layers />
-                            <b>{place === 'workspace' ? 'Workspace details' : 'Mission details'}</b>
-                            <IconButton title="Close details" onClick={() => setDetails(false)}>
-                                <PanelRightClose />
-                            </IconButton>
-                        </PanelHeader>
-                        <PanelBody>
-                            <Section
-                                title="Repositories"
-                                action={
-                                    <IconButton
-                                        title="Add repository"
-                                        onClick={() =>
-                                            edit({
-                                                title: 'Track a repository',
-                                                op: 'repo.add',
-                                                initial: { mission: m.id, branch: 'main' },
-                                                fields: [
-                                                    required('name', 'Checkout directory'),
-                                                    required('remote', 'Git remote'),
-                                                    {
-                                                        key: 'connection',
-                                                        label: 'Git connection',
-                                                        type: 'git-access',
-                                                    },
-                                                    required('branch', 'Branch'),
-                                                ],
-                                            })
-                                        }
-                                    >
-                                        <Plus />
-                                    </IconButton>
-                                }
-                            >
-                                {!m.repos.length && !readOnlyRepos.length && (
-                                    <p className="text-sm text-muted">No repositories attached.</p>
-                                )}
-                                {m.repos.map((r: any) => (
-                                    <div
-                                        className="grid min-w-0 gap-2 border-b border-line py-2 last:border-0 [&>strong]:flex [&>strong]:items-center [&>strong]:gap-2 [&_svg]:size-4"
-                                        key={r.name}
-                                    >
-                                        <strong>
-                                            <GitBranch />
-                                            {r.name}
-                                        </strong>
-                                        <small>
-                                            {r.recovery || r.branch} ·{' '}
-                                            {r.needs_transfer
-                                                ? 'Needs transfer'
-                                                : r.status.state || 'Preparing'}
-                                            {r.contributor_name && ' · Contributed by ' + r.contributor_name}{' '}
-                                            <TransportLabel url={r.upstream} />
-                                        </small>
-                                        {r.status.error && <FieldError>{r.status.error}</FieldError>}
-                                        <Actions>
-                                            <Button onClick={() => act('repo.sync', { mission: m.id })}>
-                                                Refresh
-                                            </Button>
-                                            <Button onClick={() => wip(r)}>Commit WIP</Button>
-                                            <Button disabled={r.needs_transfer} onClick={() => wip(r, true)}>
-                                                WIP branch
-                                            </Button>
-                                            <Button
-                                                disabled={r.needs_transfer || !r.connection}
-                                                onClick={() =>
-                                                    act('repo.push', { mission: m.id, name: r.name })
-                                                }
-                                            >
-                                                Push
-                                            </Button>
-                                            <Button onClick={() => takeOver(r)}>Take over</Button>
-                                            {!r.needs_transfer && me.id === r.contributor && (
-                                                <Button
-                                                    onClick={() =>
-                                                        act('repo.withdraw', { mission: m.id, name: r.name })
-                                                    }
-                                                >
-                                                    Withdraw my access
-                                                </Button>
-                                            )}
-                                            {r.recovery && !r.needs_transfer && (
-                                                <Button
-                                                    onClick={() =>
-                                                        act('repo.return', { mission: m.id, name: r.name })
-                                                    }
-                                                >
-                                                    Return to {r.branch}
-                                                </Button>
-                                            )}
-                                        </Actions>
-                                    </div>
-                                ))}
-                            </Section>
-                            <Section
-                                title="Read-only repositories"
-                                action={
-                                    <IconButton title="Attach read-only repository" onClick={() => attach()}>
-                                        <Plus />
-                                    </IconButton>
-                                }
-                            >
-                                {readOnlyRepos.map((r: any) => (
-                                    <div
-                                        className="grid min-w-0 gap-2 border-b border-line py-2 last:border-0 [&>strong]:flex [&>strong]:items-center [&>strong]:gap-2 [&_svg]:size-4"
-                                        key={r.name}
-                                    >
-                                        <strong>{r.remote}</strong>
-                                        <small>
-                                            {r.needs_transfer ? 'Needs transfer' : 'Read-only'}
-                                            {r.contributor_name &&
-                                                ' · Contributed by ' + r.contributor_name}{' '}
-                                            <TransportLabel url={r.upstream} />
-                                        </small>
-                                        <Actions>
-                                            <Button onClick={() => takeOver(r)}>Take over</Button>
-                                            {!r.needs_transfer && me.id === r.contributor && (
-                                                <Button
-                                                    onClick={() =>
-                                                        act('repo.withdraw', { mission: m.id, name: r.name })
-                                                    }
-                                                >
-                                                    Withdraw my access
-                                                </Button>
-                                            )}
-                                            <Button
-                                                onClick={() =>
-                                                    act('repo.remove', { mission: m.id, name: r.name })
-                                                }
-                                            >
-                                                Detach
-                                            </Button>
-                                        </Actions>
-                                    </div>
-                                ))}
-                            </Section>
-                            {m.kind !== 'bot' && (
-                                <Section
-                                    title="Members"
-                                    action={
-                                        <IconButton
-                                            title="Add member"
-                                            onClick={() =>
-                                                m.private
-                                                    ? setInvite(
-                                                          all.people.find((p: any) => p.id !== me.id)?.id ||
-                                                              '-',
-                                                      )
-                                                    : edit({
-                                                          title: 'Grant mission access',
-                                                          op: 'member.add',
-                                                          initial: { mission: m.id },
-                                                          fields: [
-                                                              choice(
-                                                                  'principal',
-                                                                  'Person, group, or agent',
-                                                                  options([
-                                                                      ...all.people,
-                                                                      ...all.groups,
-                                                                      ...agents.filter(
-                                                                          (a: any) => a.introduce,
-                                                                      ),
-                                                                  ]),
-                                                              ),
-                                                              {
-                                                                  key: 'confirm',
-                                                                  type: 'checkbox',
-                                                                  when: 'principal',
-                                                                  values: agents
-                                                                      .filter((a: any) => a.private)
-                                                                      .map((a: any) => a.id),
-                                                                  required: true,
-                                                                  label: 'Give all mission members use of this private agent and any secrets the agent has',
-                                                              },
-                                                          ],
-                                                          submit: 'Grant access to history',
-                                                      })
-                                            }
-                                        >
-                                            <Plus />
-                                        </IconButton>
-                                    }
-                                >
-                                    {invite && (
-                                        <label>
-                                            Invite{' '}
-                                            <select
-                                                value={invite}
-                                                onChange={(e) => setInvite(e.target.value)}
-                                            >
-                                                {[...all.people, ...all.groups]
-                                                    .filter((p) => p.id !== me.id)
-                                                    .map((p) => (
-                                                        <option key={p.id} value={p.id}>
-                                                            {p.name}
-                                                        </option>
-                                                    ))}
-                                            </select>
-                                            <Button onClick={() => setDetails(false)}>
-                                                Review invitation
-                                            </Button>
-                                        </label>
-                                    )}
-                                    {membershipNotice && <p role="status">{membershipNotice}</p>}
-                                    {members.map((p) => (
-                                        <div
-                                            className="flex flex-wrap items-center gap-2 py-1 text-sm [&>small]:ml-auto"
-                                            key={p.id}
-                                        >
-                                            <Avatar name={p.name} small agent={p.kind === 'agent'} />
-                                            <span>{p.name}</span>
-                                            <small>{p.kind}</small>
-                                            {p.kind !== 'agent' && !(m.private && p.id === m.creator) && (
-                                                <Button
-                                                    onClick={async () => {
-                                                        const result = await act('member.remove', {
-                                                            mission: m.id,
-                                                            principal: p.id,
-                                                        });
-                                                        if (result)
-                                                            setMembershipNotice(
-                                                                p.name +
-                                                                    ' removed.' +
-                                                                    (result.remaining?.length
-                                                                        ? ' Access continues through ' +
-                                                                          result.remaining.join(', ') +
-                                                                          '.'
-                                                                        : '') +
-                                                                    (result.retained?.length
-                                                                        ? ' Other grants keep access for ' +
-                                                                          result.retained
-                                                                              .map(
-                                                                                  (person: any) =>
-                                                                                      person.name,
-                                                                              )
-                                                                              .join(', ') +
-                                                                          '.'
-                                                                        : ''),
-                                                            );
-                                                    }}
-                                                >
-                                                    Remove
-                                                </Button>
-                                            )}
-                                        </div>
-                                    ))}
-                                </Section>
-                            )}
-                            {m.kind !== 'bot' && m.creator === me.id && (
-                                <Section title="Visibility">
-                                    <Button
-                                        onClick={() =>
-                                            act('mission.update', { mission: m.id, private: !m.private })
-                                        }
-                                    >
-                                        {m.private ? 'Make non-private' : 'Make private'}
-                                    </Button>
-                                </Section>
-                            )}
-                            {(overview || writable) && (
-                                <AgentAccess
-                                    key={overview ? m.id : tid}
-                                    origin={overview ? m.id : tid}
-                                    {...resources}
-                                    label={overview ? 'workspace' : label}
-                                />
-                            )}
-                            {!chat && <AgentAccess key={m.id} origin={m.id} {...resources} label="mission" />}
-                            {chat && writable && !overview && (
-                                <Button
-                                    onClick={() =>
-                                        edit({
-                                            title: 'Rename chat',
-                                            op: 'thread.rename',
-                                            initial: { thread: tid, title: t.thread.title },
-                                            fields: [required('title', 'Title')],
-                                        })
-                                    }
-                                >
-                                    Rename chat
-                                </Button>
-                            )}
-                            <Section title="Skills">
-                                <Button
-                                    onClick={() =>
-                                        edit({
-                                            title: 'Attach skill',
-                                            op: 'skill.attach',
-                                            initial: { target: m.id },
-                                            fields: [
-                                                choice('skill', 'Skill', options(all.skills)),
-                                                {
-                                                    key: 'confirm',
-                                                    type: 'checkbox',
-                                                    label: 'Share this private skill and its secrets with everyone here',
-                                                    when: 'skill',
-                                                    values: all.skills
-                                                        .filter((s: any) => s.private)
-                                                        .map((s: any) => s.id),
-                                                    required: true,
-                                                },
-                                            ],
-                                        })
-                                    }
-                                >
-                                    Attach skill
-                                </Button>
-                            </Section>
-                            <SecretsPanel target={m.id} />
-                            <Section title="Local workspace">
-                                <code>rally open '#{m.id}'</code>
-                            </Section>
-                        </PanelBody>
-                    </Panel>
+                    <MissionDetails
+                        {...{
+                            m,
+                            t,
+                            all,
+                            me,
+                            edit,
+                            act,
+                            overview,
+                            writable,
+                            members,
+                            agents,
+                            invite,
+                            setInvite,
+                        }}
+                        {...{ attach, takeOver, wip }}
+                        close={() => setDetails(false)}
+                    />
                 )
             )}
         </div>
+    );
+}
+
+function ExternalSessions({ sessions, open }: { sessions: any[]; open: (id: string) => void }) {
+    const [all, setAll] = useState(false);
+    return (
+        <Menu
+            label="External sessions"
+            className="max-w-[45%]"
+            trigger={(props) => (
+                <button
+                    className="tab flex min-w-0 items-center gap-1.5 px-0.5 text-[13px] text-muted hover:text-ink aria-expanded:text-ink [&>svg]:size-3.5 [&>svg]:shrink-0"
+                    {...props}
+                >
+                    <Terminal />
+                    <span className="truncate">External sessions</span>
+                    <span className="inline-flex min-w-5 justify-center rounded-md bg-elevated px-1.5 text-[11px] font-medium tabular-nums">
+                        {sessions.length}
+                    </span>
+                </button>
+            )}
+        >
+            {(close) => (
+                <>
+                    {!sessions.length && (
+                        <p className="p-2 text-xs text-muted">
+                            Open this mission locally to capture a session.
+                        </p>
+                    )}
+                    {sessions.slice(0, all ? undefined : 5).map((x: any) => (
+                        <RowButton
+                            key={x.id}
+                            onClick={() => {
+                                close();
+                                open(x.id);
+                            }}
+                        >
+                            <Terminal />
+                            <span className="truncate">{x.title}</span>
+                        </RowButton>
+                    ))}
+                    {sessions.length > 5 && (
+                        <RowButton onClick={() => setAll(!all)}>{all ? 'Show recent' : 'See all'}</RowButton>
+                    )}
+                </>
+            )}
+        </Menu>
     );
 }
 
@@ -1191,6 +971,7 @@ function SideConversation({ id, tick, close, ...props }: any) {
     return (
         <Panel className="workspace:w-[min(42vw,36rem)]">
             <PanelHeader>
+                <GitFork />
                 Side chat
                 <IconButton title="Close side chat" onClick={close}>
                     <X />

@@ -1,6 +1,6 @@
-import { FieldError } from './components/layout';
+import { Crumb, FieldError, TopBar } from './components/layout';
 import { StatusDot } from './components/identity';
-import { Button, Input, Select, Textarea, CheckLabel, FieldLabel } from './components/controls';
+import { Button, IconButton, Input, Select, Textarea, CheckLabel, FieldLabel } from './components/controls';
 import {
     lazy,
     Suspense,
@@ -63,61 +63,65 @@ export function Editor({
         }
     }
     return (
-        <section className="editor-page safe-x safe-bottom min-w-0 flex-1 overflow-auto overscroll-contain pt-6 [--gutter:clamp(1rem,4vw,3rem)] workspace:pt-9">
-            <div className="mx-auto max-w-2xl">
-                <Button tone="quiet" className="-ms-3" onClick={close}>
+        <>
+            <TopBar>
+                <IconButton className="-ms-1.5" title={'Back to ' + parent} onClick={close}>
                     <ArrowLeft />
-                    Back to {parent}
-                </Button>
-                <h1 className="mt-4 mb-6">{form.title}</h1>
-                {secret ? (
-                    <div className="grid justify-items-start gap-4 rounded-panel border border-line bg-surface p-5">
-                        <p>Copy this value before closing.</p>
-                        <code className="secret max-w-full rounded-control bg-sidebar p-3 wrap-anywhere">
-                            {secret}
-                        </code>
-                        <Button onClick={() => navigator.clipboard.writeText(secret)}>
-                            <Copy />
-                            Copy
-                        </Button>
-                    </div>
-                ) : (
-                    <form
-                        className="grid min-w-0 gap-5 rounded-panel border border-line bg-surface p-5 sm:p-7"
-                        onSubmit={submit}
-                    >
-                        {form.fields
-                            .filter((field) => !field.when || field.values?.includes(data[field.when]))
-                            .map((field) => (
-                                <EditorField
-                                    key={field.key}
-                                    field={field}
-                                    data={data}
-                                    form={form}
-                                    setData={setData}
-                                />
-                            ))}
-                        {(form.op === 'connection.create' || form.op === 'connection.update') && (
-                            <TransportWarning url={data.host} />
-                        )}
-                        {error && <FieldError>{error}</FieldError>}
-                        <div className="flex flex-wrap justify-end gap-2 border-t border-line pt-5">
-                            <Button type="button" onClick={close}>
-                                Cancel
-                            </Button>
-                            <Button type="submit" tone="primary" disabled={busy}>
-                                {busy ? (
-                                    <LoaderCircle className="animate-spin motion-reduce:animate-none" />
-                                ) : (
-                                    <Check />
-                                )}
-                                {form.submit || 'Save'}
+                </IconButton>
+                <Crumb>{parent}</Crumb>
+                <h1>{form.title}</h1>
+            </TopBar>
+            <section className="editor-page safe-x safe-bottom min-w-0 flex-1 overflow-auto overscroll-contain pt-6 [--gutter:clamp(1rem,4vw,3rem)] workspace:pt-8">
+                <div className="mx-auto max-w-2xl">
+                    {secret ? (
+                        <div className="grid justify-items-start gap-4 rounded-panel border border-line bg-surface p-5">
+                            <p>Copy this value before closing.</p>
+                            <code className="secret max-w-full rounded-control bg-sidebar p-3 wrap-anywhere">
+                                {secret}
+                            </code>
+                            <Button onClick={() => navigator.clipboard.writeText(secret)}>
+                                <Copy />
+                                Copy
                             </Button>
                         </div>
-                    </form>
-                )}
-            </div>
-        </section>
+                    ) : (
+                        <form
+                            className="grid min-w-0 gap-5 rounded-panel border border-line bg-surface p-5 sm:p-7"
+                            onSubmit={submit}
+                        >
+                            {form.fields
+                                .filter((field) => !field.when || field.values?.includes(data[field.when]))
+                                .map((field) => (
+                                    <EditorField
+                                        key={field.key}
+                                        field={field}
+                                        data={data}
+                                        form={form}
+                                        setData={setData}
+                                    />
+                                ))}
+                            {(form.op === 'connection.create' || form.op === 'connection.update') && (
+                                <TransportWarning url={data.host} />
+                            )}
+                            {error && <FieldError>{error}</FieldError>}
+                            <div className="flex flex-wrap justify-end gap-2 border-t border-line pt-5">
+                                <Button type="button" onClick={close}>
+                                    Cancel
+                                </Button>
+                                <Button type="submit" tone="primary" disabled={busy}>
+                                    {busy ? (
+                                        <LoaderCircle className="animate-spin motion-reduce:animate-none" />
+                                    ) : (
+                                        <Check />
+                                    )}
+                                    {form.submit || 'Save'}
+                                </Button>
+                            </div>
+                        </form>
+                    )}
+                </div>
+            </section>
+        </>
     );
 }
 

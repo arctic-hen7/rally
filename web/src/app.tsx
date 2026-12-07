@@ -1,29 +1,20 @@
-import { useCallback, useEffect, useState } from 'react';
-import {
-    Bell,
-    Check,
-    ChevronRight,
-    Flag,
-    Inbox,
-    LockKeyhole,
-    Menu,
-    MessageSquare,
-    Plus,
-    Search,
-    X,
-} from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { X } from 'lucide-react';
 import { api, confirmMembershipChange } from './api';
-import { choice, type Form, options, required } from './forms';
+import type { Form } from './forms';
 import { Auth } from './auth';
 import { Editor } from './editor';
-import { Brand, StatusDot } from './components/identity';
-import { IconButton, Button, RowButton, Select } from './components/controls';
-import { EmptyState, Page, PageHeader, Notice } from './components/layout';
-import { Modal } from './components/dialog';
+import { Brand } from './components/identity';
+import { IconButton } from './components/controls';
+import { Notice, Shell, TopBar } from './components/layout';
 import { Sidebar } from './sidebar';
 import { Mission } from './mission';
+import { MissionsPage } from './missions';
+import { InboxPage } from './inbox';
+import { SearchDialog } from './search';
 import { Manage } from './manage';
 import { SettingsPage } from './settings';
+import { newPlaceForm, newTopicForm, type Kind } from './place';
 
 const empty = {
     topics: [],
@@ -50,11 +41,7 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
         [error, setError] = useState(''),
         [form, setForm] = useState<Form | null>(null),
         [sidebar, setSidebar] = useState(false),
-        [search, setSearch] = useState(false),
-        [q, setQ] = useState(''),
-        [hits, setHits] = useState<any[]>([]),
-        [scope, setScope] = useState(''),
-        [searching, setSearching] = useState(false);
+        [search, setSearch] = useState(false);
     const [run, setRun] = useState(''),
         [details, setDetails] = useState(false);
     const refresh = useCallback(() => {
@@ -209,36 +196,10 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
         window.addEventListener('keydown', key);
         return () => window.removeEventListener('keydown', key);
     }, []);
-    useEffect(() => {
-        if (!search || !q.trim()) {
-            setHits([]);
-            return;
-        }
-        let current = true;
-        setSearching(true);
-        const timer = setTimeout(
-            () =>
-                api('search', { query: q, mission: scope })
-                    .then((r) => {
-                        if (current) setHits(r);
-                    })
-                    .catch((e) => setError(e.message))
-                    .finally(() => {
-                        if (current) setSearching(false);
-                    }),
-            180,
-        );
-        return () => {
-            current = false;
-            clearTimeout(timer);
-        };
-    }, [search, q, scope]);
     const nav = (s: string) => {
         setSidebar(false);
         location.hash = s;
     };
-    const selectMission = (id: string) => nav('mission/' + id);
-    const selectThread = (id: string) => nav('thread/' + id);
     const act = async (op: string, d: any) => {
         try {
             if (!(await confirmMembershipChange(op, d))) return;
@@ -255,71 +216,11 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
         setSidebar(false);
         window.dispatchEvent(new HashChangeEvent('hashchange'));
     };
-    const newTopic = () =>
-        openForm({
-            title: 'New topic',
-            op: 'topic.create',
-            fields: [required('name', 'Topic name'), required('slug', 'Mission key prefix')],
-            submit: 'Create topic',
-        });
-    const newMission = (topic?: string, kind = 'mission') => {
-        const label = kind === 'bot' ? 'bot chat' : kind;
-        openForm({
-            title: 'New ' + label,
-            op: 'mission.create',
-            fields: [
-                required('title', 'Title'),
-                ...(kind === 'mission'
-                    ? []
-                    : [choice('agent', 'Agent', options(all.agents.filter((a: any) => a.introduce)))]),
-                ...(kind === 'mission' && all.topics.length
-                    ? [
-                          {
-                              key: 'topic',
-                              label: 'Topic',
-                              options: [{ value: '', label: 'No topic' }, ...options(all.topics, 'slug')],
-                          },
-                      ]
-                    : []),
-                { key: 'repos', label: 'Repositories', type: 'repositories' },
-                { key: 'description', label: 'Description', type: 'area' },
-                ...(kind === 'bot' ? [] : [{ key: 'private', label: 'Private', type: 'checkbox' }]),
-            ],
-            initial: {
-                kind,
-                private: kind !== 'mission',
-                ...(topic ? { topic } : {}),
-            },
-            submit: 'Create ' + label,
-        });
-    };
-    const missions = all.missions.filter((row: any) => (row.kind ?? 'mission') === 'mission');
-    const standaloneMissions = missions.filter((row: any) => !row.topic);
-    const renderMission = (m: any) => {
-        const status = all.statuses.find((s: any) => s.id === m.status);
-        return (
-            <button
-                className="grid w-full grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-1 border-t border-line px-4 py-3 text-left outline-offset-[-3px] hover:bg-surface sm:grid-cols-[minmax(0,1fr)_auto_auto] [&>svg]:col-start-3 [&>svg]:row-start-1 [&>svg]:row-span-2 [&>svg]:size-4 [&>svg]:text-muted sm:[&>svg]:row-span-1"
-                key={m.id}
-                onClick={() => selectMission(m.id)}
-            >
-                <span className="contents min-w-0 sm:grid sm:gap-1 [&>strong]:col-span-2 [&>strong]:text-sm [&>strong]:font-medium [&>code]:text-[11px] [&>code]:text-muted">
-                    <strong>
-                        {m.private && <LockKeyhole className="me-1 inline size-3" aria-label="Private" />}
-                        {m.title}
-                    </strong>
-                    <code>{m.id.toUpperCase()}</code>
-                </span>
-                {status && (
-                    <span className="inline-flex max-w-full items-center gap-1.5 justify-self-start rounded-full border border-line bg-surface px-2 py-0.5 text-xs text-secondary">
-                        <StatusDot color={status.color} />
-                        {status.name}
-                    </span>
-                )}
-                <ChevronRight />
-            </button>
-        );
-    };
+    const newMission = (topic?: string, kind: Kind = 'mission') => openForm(newPlaceForm(kind, all, topic));
+    const shell = useMemo(
+        () => ({ openNavigation: () => setSidebar(true), search: () => setSearch(true) }),
+        [],
+    );
     if (me === undefined)
         return (
             <main className="safe-x grid min-h-dvh place-items-center bg-canvas">
@@ -327,295 +228,140 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
             </main>
         );
     if (!me) return <Auth done={auth} />;
+    const showing =
+        page === 'Mission' && m?.id === mid && t?.thread?.mission === mid && (!tid || t.thread.id === tid);
     return (
-        <div className="flex h-dvh w-full overflow-hidden bg-canvas">
-            <Sidebar
-                open={sidebar}
-                close={() => setSidebar(false)}
-                page={page}
-                userName={me.name}
-                topics={all.topics}
-                missions={all.missions}
-                missionId={mid}
-                threadId={t?.thread?.id}
-                currentMission={m}
-                revision={rev}
-                unread={all.inbox.filter((item: any) => !item.seen).length}
-                nav={nav}
-                newMission={newMission}
-                search={() => setSearch(true)}
-            />
-            <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-                <div className="safe-top safe-x flex min-h-[calc(3rem+env(safe-area-inset-top))] shrink-0 items-center gap-2 border-b border-line text-xs text-muted [&>svg]:size-3 [&>svg]:shrink-0 [&>em]:truncate [&>em]:font-mono [&>em]:not-italic max-[420px]:[&>span:first-of-type]:hidden max-[420px]:[&>span:first-of-type+svg]:hidden">
-                    <IconButton
-                        className="workspace:hidden"
-                        title="Open navigation"
-                        onClick={() => setSidebar(true)}
-                    >
-                        <Menu />
-                    </IconButton>
-                    <span>Rally</span>
-                    <ChevronRight />
-                    <Button tone="quiet" onClick={() => nav(page === 'Mission' ? 'Missions' : page)}>
-                        {page === 'Mission' ? 'Missions' : page}
-                    </Button>
-                    {page === 'Mission' && (
-                        <>
-                            <ChevronRight />
-                            <em>{mid.toUpperCase()}</em>
-                        </>
+        <Shell.Provider value={shell}>
+            <div className="flex h-dvh w-full overflow-hidden bg-canvas">
+                <Sidebar
+                    open={sidebar}
+                    close={() => setSidebar(false)}
+                    page={page}
+                    userName={me.name}
+                    topics={all.topics}
+                    statuses={all.statuses}
+                    missions={all.missions}
+                    missionId={mid}
+                    threadId={m?.kind === 'workspace' && !tid ? undefined : t?.thread?.id}
+                    currentMission={m}
+                    revision={rev}
+                    unread={all.inbox.filter((item: any) => !item.seen).length}
+                    nav={nav}
+                    newMission={newMission}
+                    search={() => setSearch(true)}
+                />
+                <main className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+                    {error && (
+                        <Notice
+                            tone="danger"
+                            className="absolute inset-x-3 top-[calc(3.75rem+env(safe-area-inset-top))] z-30 mx-auto max-w-xl flex-nowrap! justify-between bg-canvas! shadow-panel"
+                            role="alert"
+                        >
+                            {error}
+                            <IconButton title="Dismiss error" onClick={() => setError('')}>
+                                <X />
+                            </IconButton>
+                        </Notice>
                     )}
-                    <span className="flex-1" />
-                    <IconButton title="Search missions" onClick={() => setSearch(true)}>
-                        <Search />
-                    </IconButton>
-                </div>
-                {error && (
-                    <Notice tone="danger" className="mx-3 mt-2 justify-between" role="alert">
-                        {error}
-                        <IconButton title="Dismiss error" onClick={() => setError('')}>
-                            <X />
-                        </IconButton>
-                    </Notice>
-                )}
-                <div className={form ? 'hidden' : 'contents'}>
-                    {page === 'Mission' &&
-                    m?.id === mid &&
-                    t?.thread?.mission === mid &&
-                    (!tid || t.thread.id === tid) ? (
-                        <Mission
-                            key={mid}
-                            focusMessage={focusMessage}
-                            overview={m.kind === 'workspace' && !tid}
-                            m={m}
-                            t={t}
-                            all={all}
-                            me={me}
-                            edit={openForm}
-                            act={act}
-                            refresh={refresh}
-                            selectThread={selectThread}
-                            run={run}
-                            setRun={setRun}
-                            details={details}
-                            setDetails={setDetails}
-                        />
-                    ) : page === 'Missions' ? (
-                        <Page>
-                            <PageHeader title="Missions">
-                                <div className="ms-auto flex flex-wrap justify-end gap-2">
-                                    <Button tone="quiet" onClick={newTopic}>
-                                        New topic
-                                    </Button>
-                                    <Button tone="primary" onClick={() => newMission()}>
-                                        <Plus />
-                                        New mission
-                                    </Button>
-                                </div>
-                            </PageHeader>
-                            {all.topics.map((topic: any) => {
-                                const rows = missions.filter((row: any) => row.topic === topic.slug);
-                                return (
-                                    <section
-                                        className="relative mb-5 overflow-clip rounded-panel border border-line"
-                                        key={topic.slug}
-                                    >
-                                        <details className="group" open>
-                                            <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 bg-surface px-4 pe-14 text-[13px] [&::-webkit-details-marker]:hidden">
-                                                <ChevronRight className="size-4 shrink-0 text-muted group-open:rotate-90" />
-                                                <span className="inline-block size-2 shrink-0 rounded-[3px] bg-violet-mark" />
-                                                <b>{topic.name}</b>
-                                                <span className="inline-flex min-w-5 justify-center rounded-md bg-elevated px-1.5 text-[11px] font-medium text-muted tabular-nums">
-                                                    {rows.length}
-                                                </span>
-                                            </summary>
-                                            {rows.map(renderMission)}
-                                        </details>
-                                        <IconButton
-                                            className="absolute top-0 end-2 h-11"
-                                            title={'Add mission to ' + topic.name}
-                                            onClick={() => newMission(topic.slug)}
-                                        >
-                                            <Plus />
-                                        </IconButton>
-                                    </section>
-                                );
-                            })}
-                            {standaloneMissions.length > 0 && (
-                                <section
-                                    aria-label="Missions without a topic"
-                                    className="overflow-clip rounded-panel border border-line [&>button:first-child]:border-t-0"
-                                >
-                                    {standaloneMissions.map(renderMission)}
-                                </section>
-                            )}
-                            {!missions.length && (
-                                <EmptyState icon={<Flag />} title="No missions yet">
-                                    <Button onClick={() => newMission()}>Create your first mission</Button>
-                                </EmptyState>
-                            )}
-                        </Page>
-                    ) : page === 'Inbox' ? (
-                        <Page>
-                            <PageHeader title="Inbox">
-                                <Button onClick={() => act('inbox.read', {})}>
-                                    <Check />
-                                    Mark all read
-                                </Button>
-                            </PageHeader>
-                            {!all.inbox.length && (
-                                <EmptyState icon={<Inbox />} title="You’re all caught up">
-                                    <p>Mentions, agent questions and results appear here.</p>
-                                </EmptyState>
-                            )}
-                            <div className="divide-y divide-line">
-                                {all.inbox.map((n: any) => (
-                                    <RowButton
-                                        data-unread={!n.seen}
-                                        className="py-3 data-[unread=true]:bg-accent/5 [&>span]:grid [&>span]:min-w-0 [&>time]:ml-auto [&>time]:shrink-0 [&>time]:text-xs [&>time]:text-muted"
-                                        key={n.id}
-                                        onClick={() => {
-                                            act('inbox.read', { id: String(n.id) });
-                                            nav('thread/' + n.thread + (n.run ? '/run/' + n.run : ''));
-                                        }}
-                                    >
-                                        <Bell />
-                                        <span>
-                                            <b>{n.summary}</b>
-                                            <small>
-                                                #{n.mission} · {n.title}
-                                            </small>
-                                        </span>
-                                        <time>{new Date(n.created).toLocaleDateString()}</time>
-                                    </RowButton>
-                                ))}
-                            </div>
-                        </Page>
-                    ) : page === 'Mission' ? (
-                        <div className="p-8 text-sm text-muted">Loading mission…</div>
-                    ) : page === 'Settings' ? (
-                        <SettingsPage
-                            data={all}
-                            user={me}
-                            edit={openForm}
-                            act={act}
-                            revision={rev}
-                            exit={async () => {
-                                const registration = await navigator.serviceWorker?.getRegistration();
-                                const device = await registration?.pushManager?.getSubscription();
-                                if (device) {
-                                    await api('device.unsubscribe', { endpoint: device.endpoint });
-                                    await device.unsubscribe();
-                                }
-                                await api('logout', {}, true);
-                                setMe(null);
+                    <div className={form ? 'hidden' : 'contents'}>
+                        {showing ? (
+                            <Mission
+                                key={mid}
+                                focusMessage={focusMessage}
+                                overview={m.kind === 'workspace' && !tid}
+                                m={m}
+                                t={t}
+                                all={all}
+                                me={me}
+                                edit={openForm}
+                                act={act}
+                                refresh={refresh}
+                                nav={nav}
+                                run={run}
+                                setRun={setRun}
+                                details={details}
+                                setDetails={setDetails}
+                            />
+                        ) : page === 'Mission' ? (
+                            <>
+                                <TopBar>
+                                    <span className="h-4 w-40 animate-pulse rounded bg-elevated motion-reduce:animate-none" />
+                                </TopBar>
+                                <p role="status" className="sr-only">
+                                    Loading…
+                                </p>
+                            </>
+                        ) : page === 'Missions' ? (
+                            <MissionsPage
+                                all={all}
+                                open={(id) => nav('mission/' + id)}
+                                newMission={newMission}
+                                newTopic={() => openForm(newTopicForm)}
+                            />
+                        ) : page === 'Inbox' ? (
+                            <InboxPage
+                                inbox={all.inbox}
+                                places={all.missions}
+                                read={(id) => act('inbox.read', id ? { id: String(id) } : {})}
+                                nav={nav}
+                            />
+                        ) : page === 'Settings' ? (
+                            <SettingsPage
+                                data={all}
+                                user={me}
+                                edit={openForm}
+                                act={act}
+                                revision={rev}
+                                exit={async () => {
+                                    const registration = await navigator.serviceWorker?.getRegistration();
+                                    const device = await registration?.pushManager?.getSubscription();
+                                    if (device) {
+                                        await api('device.unsubscribe', { endpoint: device.endpoint });
+                                        await device.unsubscribe();
+                                    }
+                                    await api('logout', {}, true);
+                                    setMe(null);
+                                }}
+                            />
+                        ) : (
+                            <Manage
+                                page={page}
+                                data={all}
+                                refresh={refresh}
+                                user={me}
+                                edit={openForm}
+                                act={act}
+                                revision={rev}
+                            />
+                        )}
+                    </div>
+                    {form && (
+                        <Editor
+                            key={form.op}
+                            form={form}
+                            parent={page === 'Mission' ? m?.title || 'mission' : page}
+                            changed={refresh}
+                            close={() => history.back()}
+                            saved={(result) => {
+                                if (['mission.create', 'thread.create'].includes(form.op!)) {
+                                    const target = form.op === 'thread.create' ? 'thread' : 'mission';
+                                    history.replaceState(null, '', '#' + target + '/' + result.id);
+                                    window.dispatchEvent(new HashChangeEvent('hashchange'));
+                                } else history.back();
                             }}
                         />
-                    ) : (
-                        <Manage
-                            page={page}
-                            data={all}
-                            refresh={refresh}
-                            user={me}
-                            edit={openForm}
-                            act={act}
-                            revision={rev}
-                        />
                     )}
-                </div>
-                {form && (
-                    <Editor
-                        key={form.op}
-                        form={form}
-                        parent={page === 'Mission' ? m?.title || 'mission' : page}
-                        changed={refresh}
-                        close={() => history.back()}
-                        saved={(result) => {
-                            if (['mission.create', 'thread.create'].includes(form.op!)) {
-                                const target = form.op === 'thread.create' ? 'thread' : 'mission';
-                                history.replaceState(null, '', '#' + target + '/' + result.id);
-                                window.dispatchEvent(new HashChangeEvent('hashchange'));
-                            } else history.back();
-                        }}
+                </main>
+                {search && (
+                    <SearchDialog
+                        places={all.missions}
+                        nav={nav}
+                        fail={setError}
+                        onDialog={onDialog}
+                        close={() => setSearch(false)}
                     />
                 )}
-            </main>
-            {search && (
-                <Modal title="Search" wide onDialog={onDialog} onClose={() => setSearch(false)}>
-                    <div className="mx-4 mt-4 flex items-center gap-3 rounded-control border border-control bg-sidebar px-3 focus-within:border-accent [&>svg]:size-4 [&>svg]:text-muted">
-                        <Search />
-                        <input
-                            className="min-h-11 min-w-0 flex-1 bg-transparent text-sm outline-none! placeholder:text-muted pointer-coarse:text-base"
-                            autoFocus
-                            aria-label="Search decisions, messages, or missions"
-                            placeholder="Search decisions, messages, or missions…"
-                            value={q}
-                            onChange={(e) => setQ(e.target.value)}
-                        />
-                    </div>
-                    <div className="px-4 py-3">
-                        <label className="flex items-center gap-2 text-xs text-muted">
-                            Search in{' '}
-                            <Select value={scope} onChange={(e) => setScope(e.target.value)}>
-                                <option value="">All accessible missions</option>
-                                {all.missions.map((m: any) => (
-                                    <option key={m.id} value={m.id}>
-                                        {m.id} · {m.title}
-                                    </option>
-                                ))}
-                            </Select>
-                        </label>
-                    </div>
-                    <div
-                        className="max-h-[45dvh] space-y-0.5 overflow-y-auto overscroll-contain px-2 pb-2 [&>p]:px-3 [&>p]:py-2 [&>p]:text-sm [&>p]:text-muted"
-                        aria-busy={!!q.trim() && searching}
-                    >
-                        {all.missions
-                            .filter(
-                                (m: any) =>
-                                    (!scope || scope === m.id) &&
-                                    q.trim() &&
-                                    (m.title + ' ' + m.id).toLowerCase().includes(q.toLowerCase()),
-                            )
-                            .map((m: any) => (
-                                <RowButton
-                                    className="items-start! [&>div]:grid [&>div]:min-w-0 [&_span]:line-clamp-2"
-                                    key={m.id}
-                                    onClick={() => {
-                                        setSearch(false);
-                                        selectMission(m.id);
-                                    }}
-                                >
-                                    <Flag />
-                                    <div>
-                                        <small>{m.id}</small>
-                                        <b>{m.title}</b>
-                                    </div>
-                                </RowButton>
-                            ))}
-                        {hits.map((h) => (
-                            <RowButton
-                                className="items-start! [&>div]:grid [&>div]:min-w-0 [&_span]:line-clamp-2"
-                                key={h.id}
-                                onClick={() => {
-                                    setSearch(false);
-                                    nav('thread/' + h.thread + '/message/' + h.id);
-                                }}
-                            >
-                                <MessageSquare />
-                                <div>
-                                    <small>
-                                        {h.reference} · {h.author}
-                                    </small>
-                                    <span>{h.body}</span>
-                                </div>
-                            </RowButton>
-                        ))}
-                        {q.trim() && searching && <p role="status">Searching…</p>}
-                        {q && !hits.length && !searching && <p>No matching messages.</p>}
-                    </div>
-                </Modal>
-            )}
-        </div>
+            </div>
+        </Shell.Provider>
     );
 }

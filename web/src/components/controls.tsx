@@ -46,12 +46,12 @@ export function RowButton({
     ...props
 }: ComponentProps<'button'> & { compact?: boolean }) {
     const size = compact
-        ? 'gap-1.5 px-1.5 py-1.5 text-xs [&>svg]:size-3.5'
-        : 'gap-3 px-3 py-2.5 text-sm [&>svg]:size-4';
+        ? 'min-h-7 gap-2 px-2 py-1 text-[13px] [&>svg]:size-3.5'
+        : 'min-h-8 gap-2.5 px-2.5 py-1.5 text-[13px] [&>svg]:size-4';
     return (
         <button
             type="button"
-            className={`flex w-full min-w-0 items-center rounded-control text-left text-secondary transition-colors hover:bg-elevated hover:text-ink active:bg-hover [&[aria-current]]:bg-selection [&[aria-current]]:text-ink aria-expanded:text-ink pointer-coarse:min-h-11 motion-reduce:transition-none [&>svg]:shrink-0 ${size} ${className}`}
+            className={`flex w-full min-w-0 items-center rounded-control text-left text-secondary transition-colors hover:bg-hover/70 hover:text-ink active:bg-hover [&[aria-current]]:bg-selection [&[aria-current]]:text-ink aria-expanded:text-ink pointer-coarse:min-h-11 motion-reduce:transition-none [&>svg]:shrink-0 [&>svg]:text-muted [&[aria-current]>svg]:text-accent ${size} ${className}`}
             {...props}
         />
     );
