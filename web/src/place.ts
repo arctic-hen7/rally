@@ -29,12 +29,27 @@ export function composerPlaceholder(place: Place, thread: { kind: string; title:
     }
 }
 
-export function newPlaceForm(kind: Kind, all: Data, topic?: string): Form {
+const intros: Record<Kind, string> = {
+    mission: 'A mission holds the threads, repositories and agents for one piece of work.',
+    workspace:
+        'A workspace collects chats with one agent. It starts private; share it to let others browse and fork chats.',
+    bot: 'A private, ongoing conversation with one agent. It remembers what you discussed, can search its history and can schedule routines for you.',
+};
+
+// The bot chat you already have with an agent, if any; there is one per agent
+export const botFor = (all: Data, agent: string) =>
+    all.missions.find((m: any) => kindOf(m) === 'bot' && m.agent === agent);
+
+export function newPlaceForm(kind: Kind, all: Data, initial: Data = {}): Form {
     const label = nouns[kind].place;
-    const agent = choice('agent', 'Agent', options(all.agents.filter((a: any) => a.introduce)));
+    const introducible = all.agents.filter((a: any) => a.introduce && !(kind === 'bot' && botFor(all, a.id)));
+    const agent = choice('agent', 'Agent', options(introducible));
     const fields =
         kind === 'bot'
-            ? [agent, required('title', 'Name')]
+            ? [
+                  agent,
+                  { ...required('title', 'Name'), placeholder: 'What you call this chat, such as Assistant' },
+              ]
             : [
                   required('title', 'Title'),
                   ...(kind === 'workspace' ? [agent] : []),
@@ -53,16 +68,10 @@ export function newPlaceForm(kind: Kind, all: Data, topic?: string): Form {
               ];
     return {
         title: 'New ' + label,
+        intro: intros[kind],
         op: 'mission.create',
         fields,
-        initial: { kind, private: kind !== 'mission', ...(topic ? { topic } : {}) },
+        initial: { kind, private: kind !== 'mission', ...initial },
         submit: 'Create ' + label,
     };
 }
-
-export const newTopicForm: Form = {
-    title: 'New topic',
-    op: 'topic.create',
-    fields: [required('name', 'Topic name'), required('slug', 'Mission key prefix')],
-    submit: 'Create topic',
-};

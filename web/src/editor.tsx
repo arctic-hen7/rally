@@ -73,6 +73,7 @@ export function Editor({
             </TopBar>
             <section className="editor-page safe-x safe-bottom min-w-0 flex-1 overflow-auto overscroll-contain pt-6 [--gutter:clamp(1rem,4vw,3rem)] workspace:pt-8">
                 <div className="mx-auto max-w-2xl">
+                    {form.intro && <p className="mb-5 text-secondary">{form.intro}</p>}
                     {secret ? (
                         <div className="grid justify-items-start gap-4 rounded-panel border border-line bg-surface p-5">
                             <p>Copy this value before closing.</p>

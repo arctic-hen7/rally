@@ -14,7 +14,7 @@ import { InboxPage } from './inbox';
 import { SearchDialog } from './search';
 import { Manage } from './manage';
 import { SettingsPage } from './settings';
-import { newPlaceForm, newTopicForm, type Kind } from './place';
+import { newPlaceForm, type Kind } from './place';
 
 const empty = {
     topics: [],
@@ -216,7 +216,8 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
         setSidebar(false);
         window.dispatchEvent(new HashChangeEvent('hashchange'));
     };
-    const newMission = (topic?: string, kind: Kind = 'mission') => openForm(newPlaceForm(kind, all, topic));
+    const newMission = (topic?: string, kind: Kind = 'mission') =>
+        openForm(newPlaceForm(kind, all, topic ? { topic } : {}));
     const shell = useMemo(
         () => ({ openNavigation: () => setSidebar(true), search: () => setSearch(true) }),
         [],
@@ -296,7 +297,7 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
                                 all={all}
                                 open={(id) => nav('mission/' + id)}
                                 newMission={newMission}
-                                newTopic={() => openForm(newTopicForm)}
+                                refresh={refresh}
                             />
                         ) : page === 'Inbox' ? (
                             <InboxPage
@@ -325,6 +326,7 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
                             />
                         ) : (
                             <Manage
+                                nav={nav}
                                 page={page}
                                 data={all}
                                 refresh={refresh}

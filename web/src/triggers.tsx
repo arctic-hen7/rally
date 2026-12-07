@@ -1,10 +1,10 @@
 import { GitAccess } from './git-connections';
 import { useEffect, useState } from 'react';
-import { Clock3, GitBranch, Plus, X, Webhook } from 'lucide-react';
+import { ChevronRight, Clock3, GitBranch, Plus, X, Webhook } from 'lucide-react';
 import { api } from './api';
 import { required } from './forms';
 import { IconButton, Actions, Button, RowButton, Input, Select, FieldLabel } from './components/controls';
-import { FieldError, Section, SettingRow, FieldGroup } from './components/layout';
+import { Collection, FieldError, SettingRow, FieldGroup } from './components/layout';
 
 type Trigger = { cron?: string; timezone?: string; webhook?: string | null };
 type Hook = { id: string; name: string };
@@ -313,10 +313,12 @@ export function Webhooks({ edit, revision, act }: { edit: any; revision: number;
         };
     }, [selected, revision]);
     return (
-        <Section
+        <Collection
             title="Webhooks"
+            empty="No webhooks yet. A webhook lets another service start routines."
             action={
                 <Button
+                    tone="quiet"
                     onClick={() =>
                         edit({
                             title: 'New webhook',
@@ -332,54 +334,58 @@ export function Webhooks({ edit, revision, act }: { edit: any; revision: number;
             }
         >
             {hooks.map((h) => (
-                <RowButton
-                    className="resource-row"
-                    key={h.id}
-                    aria-expanded={selected === h.id}
-                    onClick={() => select(selected === h.id ? '' : h.id)}
-                >
-                    <Webhook />
-                    {h.name}
-                </RowButton>
-            ))}
-            {detail?.id === selected && detail && (
-                <FieldGroup>
-                    <code>POST {detail.url}</code>
-                    <h4>Sender tokens</h4>
-                    {detail.tokens.map((t: any) => (
-                        <SettingRow key={t.id}>
-                            {t.name}
-                            <small>
-                                {t.last_used
-                                    ? 'Last used ' + new Date(t.last_used).toLocaleString()
-                                    : 'Unused'}
-                            </small>
-                            <Button onClick={() => act('hook.revoke', { hook: selected, token: t.id })}>
-                                Revoke
-                            </Button>
-                        </SettingRow>
-                    ))}
-                    <Button
-                        onClick={() =>
-                            edit({
-                                title: 'New sender token',
-                                op: 'hook.token',
-                                initial: { hook: selected },
-                                fields: [required('name', 'Sender name')],
-                                reveal: 'token',
-                            })
-                        }
+                <div key={h.id}>
+                    <RowButton
+                        className="resource-row rounded-none px-4 py-3 [&>svg:last-child]:ms-auto aria-expanded:[&>svg:last-child]:rotate-90"
+                        aria-expanded={selected === h.id}
+                        onClick={() => select(selected === h.id ? '' : h.id)}
                     >
-                        Generate token
-                    </Button>
-                    <h4>Subscribed routines</h4>
-                    {detail.routines.map((r: Hook) => (
-                        <p key={r.id}>{r.name}</p>
-                    ))}
-                    {!detail.routines.length && <small>No routines attached</small>}
-                </FieldGroup>
-            )}
-            {error && <FieldError>{error}</FieldError>}
-        </Section>
+                        <Webhook />
+                        {h.name}
+                        <ChevronRight />
+                    </RowButton>
+                    {detail?.id === h.id && (
+                        <div className="grid gap-3 border-t border-line bg-canvas/40 px-4 py-4 text-[13px] [&>h4]:mt-1 [&>button]:justify-self-start">
+                            <code>POST {detail.url}</code>
+                            <h4>Sender tokens</h4>
+                            {detail.tokens.map((t: any) => (
+                                <SettingRow key={t.id}>
+                                    {t.name}
+                                    <small>
+                                        {t.last_used
+                                            ? 'Last used ' + new Date(t.last_used).toLocaleString()
+                                            : 'Unused'}
+                                    </small>
+                                    <Button
+                                        onClick={() => act('hook.revoke', { hook: selected, token: t.id })}
+                                    >
+                                        Revoke
+                                    </Button>
+                                </SettingRow>
+                            ))}
+                            <Button
+                                onClick={() =>
+                                    edit({
+                                        title: 'New sender token',
+                                        op: 'hook.token',
+                                        initial: { hook: selected },
+                                        fields: [required('name', 'Sender name')],
+                                        reveal: 'token',
+                                    })
+                                }
+                            >
+                                Generate token
+                            </Button>
+                            <h4>Subscribed routines</h4>
+                            {detail.routines.map((r: Hook) => (
+                                <p key={r.id}>{r.name}</p>
+                            ))}
+                            {!detail.routines.length && <small>No routines attached</small>}
+                        </div>
+                    )}
+                </div>
+            ))}
+            {error && <FieldError className="px-4 py-3">{error}</FieldError>}
+        </Collection>
     );
 }

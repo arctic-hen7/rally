@@ -1,4 +1,4 @@
-import { createContext, useContext, type ComponentProps, type ReactNode } from 'react';
+import { Children, createContext, useContext, type ComponentProps, type ReactNode } from 'react';
 import { ChevronRight, Menu, Search } from 'lucide-react';
 import { IconButton } from './controls';
 
@@ -8,14 +8,17 @@ export const Shell = createContext({ openNavigation() {}, search() {} });
 export function TopBar({ children, actions }: { children: ReactNode; actions?: ReactNode }) {
     const shell = useContext(Shell);
     return (
-        <header className="top-bar safe-top safe-x flex min-h-[calc(3.25rem+env(safe-area-inset-top))] shrink-0 items-center gap-1 border-b border-line [--gutter:.75rem] workspace:[--gutter:1.25rem]">
+        <header className="top-bar safe-top safe-x flex min-h-[calc(3.25rem+env(safe-area-inset-top))] shrink-0 items-center gap-1 border-b border-line [--gutter:.75rem] workspace:[--gutter:var(--page-gutter)]">
             <IconButton className="workspace:hidden" title="Open navigation" onClick={shell.openNavigation}>
                 <Menu />
             </IconButton>
             <div className="flex min-w-0 flex-1 items-center gap-1.5 text-[13px] text-muted [&_h1]:truncate [&_h1]:text-[15px] [&_h1]:font-semibold [&_h1]:tracking-normal [&_h1]:text-ink">
                 {children}
             </div>
-            <div className="flex shrink-0 items-center gap-0.5 empty:hidden">{actions}</div>
+            {/* Actions are compact so the bar keeps one quiet height */}
+            <div className="flex shrink-0 items-center gap-1 empty:hidden pointer-fine:[&>button]:min-h-7 pointer-fine:[&>button]:px-2.5">
+                {actions}
+            </div>
             <IconButton className="workspace:hidden" title="Search" onClick={shell.search}>
                 <Search />
             </IconButton>
@@ -43,10 +46,44 @@ export function Crumb({ onClick, children }: { onClick?: () => void; children: R
     );
 }
 
+// Catalogue and settings screens share the top bar's left edge rather than floating centred
 export function Page({ children, narrow = false }: { children: ReactNode; narrow?: boolean }) {
     return (
-        <section className="@container/page safe-x safe-bottom min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain pt-6 wrap-anywhere [--gutter:clamp(1rem,4%,2.5rem)] workspace:pt-8">
-            {narrow ? <div className="mx-auto max-w-3xl">{children}</div> : children}
+        <section className="@container/page safe-x safe-bottom min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain pt-6 wrap-anywhere [--gutter:var(--page-gutter)]">
+            <div className={narrow ? 'max-w-3xl' : undefined}>{children}</div>
+        </section>
+    );
+}
+
+// A titled, bordered list of records with a compact empty row
+export function Collection({
+    title,
+    action,
+    empty,
+    children,
+}: {
+    title?: ReactNode;
+    action?: ReactNode;
+    empty?: ReactNode;
+    children?: ReactNode;
+}) {
+    return (
+        <section className="grid min-w-0 gap-2.5 [&+section]:mt-8">
+            {(title || action) && (
+                <header className="flex min-h-8 items-center gap-2 text-sm">
+                    <h2 className="flex min-w-0 items-center gap-2 text-sm font-semibold">{title}</h2>
+                    <span className="ms-auto flex items-center gap-1">{action}</span>
+                </header>
+            )}
+            <div className="divide-y divide-line overflow-clip rounded-panel border border-line">
+                {Children.count(children) ? (
+                    children
+                ) : (
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3.5 text-[13px] text-muted">
+                        {empty}
+                    </div>
+                )}
+            </div>
         </section>
     );
 }
@@ -155,9 +192,13 @@ export function SettingRow({ className = '', ...props }: ComponentProps<'div'>) 
     );
 }
 
-export function FieldError({ children, ...props }: ComponentProps<'p'>) {
+export function FieldError({ children, className = '', ...props }: ComponentProps<'p'>) {
     return (
-        <p role="alert" className="text-[13px] whitespace-pre-wrap wrap-anywhere text-danger" {...props}>
+        <p
+            role="alert"
+            className={`text-[13px] whitespace-pre-wrap wrap-anywhere text-danger ${className}`}
+            {...props}
+        >
             {children}
         </p>
     );

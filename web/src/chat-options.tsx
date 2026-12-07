@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import { ArrowLeft, ChevronRight, SlidersHorizontal, X } from 'lucide-react';
+import { ArrowLeft, ChevronRight, Plus, SlidersHorizontal, X } from 'lucide-react';
 import { Modal } from './components/dialog';
 import { api } from './api';
 import {
@@ -219,7 +219,8 @@ export function AgentAccess({
         [target, setTarget] = useState(origin),
         [conversation, setConversation] = useState(''),
         [otherThreads, setOtherThreads] = useState<Resource[]>([]),
-        [delegable, setDelegable] = useState(false);
+        [delegable, setDelegable] = useState(false),
+        [adding, setAdding] = useState(false);
     const [error, setError] = useState(''),
         [revision, setRevision] = useState(0);
     useEffect(() => {
@@ -260,88 +261,120 @@ export function AgentAccess({
             await api('access.' + op, { origin, ...data });
             setRevision((r) => r + 1);
             setError('');
+            setAdding(false);
         } catch (e: any) {
             setError(e.message);
         }
     }
     return (
-        <Section title={'Agent access for this ' + label}>
+        <Section
+            title={'Agent access for this ' + label}
+            action={
+                !adding && (
+                    <IconButton title="Grant access" onClick={() => setAdding(true)}>
+                        <Plus />
+                    </IconButton>
+                )
+            }
+        >
+            {!grants.length && !adding && (
+                <p className="text-muted">No additional access granted to agents here.</p>
+            )}
             {grants.map((g) => (
                 <div className="flex flex-wrap items-center justify-between gap-2" key={g.id}>
                     <span>
-                        {roles.find((r) => r.id === g.role)?.name || g.actions.join(', ')} ·{' '}
-                        {g.target === '*' ? 'All resources I can access' : g.target}
+                        <b className="font-medium text-ink">
+                            {roles.find((r) => r.id === g.role)?.name || g.actions.join(', ')}
+                        </b>{' '}
+                        · {g.target === '*' ? 'All resources I can access' : g.target}
                     </span>
-                    <Button onClick={() => update('revoke', { grant: g.id })}>Remove</Button>
+                    <Button tone="quiet" onClick={() => update('revoke', { grant: g.id })}>
+                        Remove
+                    </Button>
                 </div>
             ))}
-            <FieldLabel>
-                Role
-                <Select value={role} onChange={(e) => setRole(e.target.value)}>
-                    {roles.map((r) => (
-                        <option key={r.id} value={r.id}>
-                            {r.name}
-                        </option>
-                    ))}
-                </Select>
-            </FieldLabel>
-            <FieldLabel>
-                Access to
-                <Select
-                    value={target}
-                    onChange={(e) => {
-                        setTarget(e.target.value);
-                        setConversation('');
-                        setOtherThreads([]);
+            {adding && (
+                <form
+                    className="grid gap-3 rounded-panel border border-line bg-canvas/60 p-3"
+                    onSubmit={(e) => {
+                        e.preventDefault();
+                        void update('grant', { target: conversation || target, role, delegable });
                     }}
                 >
-                    <option value={origin}>This {label}</option>
-                    <option value="*">All resources I can access</option>
-                    <optgroup label="Missions, workspaces and bots">
-                        {missions
-                            .filter((r) => r.id !== origin)
-                            .map((r) => (
-                                <option key={r.id} value={r.id}>
-                                    {r.title} · {r.id}
-                                </option>
-                            ))}
-                    </optgroup>
-                    {[
-                        { label: 'Agents', items: agents },
-                        { label: 'Skills', items: skills },
-                    ].map(({ label, items }) => (
-                        <optgroup key={label} label={label}>
-                            {items.map((r) => (
+                    <FieldLabel>
+                        Role
+                        <Select value={role} onChange={(e) => setRole(e.target.value)}>
+                            {roles.map((r) => (
                                 <option key={r.id} value={r.id}>
                                     {r.name}
                                 </option>
                             ))}
-                        </optgroup>
-                    ))}
-                </Select>
-            </FieldLabel>
-            {selectedMission && (
-                <FieldLabel>
-                    {noun === 'thread' ? 'Thread' : 'Chat'}
-                    <Select value={conversation} onChange={(e) => setConversation(e.target.value)}>
-                        <option value="">All {noun}s</option>
-                        {conversations.map((t) => (
-                            <option key={t.id} value={t.id}>
-                                {t.title}
-                            </option>
-                        ))}
-                    </Select>
-                </FieldLabel>
+                        </Select>
+                    </FieldLabel>
+                    <FieldLabel>
+                        Access to
+                        <Select
+                            value={target}
+                            onChange={(e) => {
+                                setTarget(e.target.value);
+                                setConversation('');
+                                setOtherThreads([]);
+                            }}
+                        >
+                            <option value={origin}>This {label}</option>
+                            <option value="*">All resources I can access</option>
+                            <optgroup label="Missions, workspaces and bots">
+                                {missions
+                                    .filter((r) => r.id !== origin)
+                                    .map((r) => (
+                                        <option key={r.id} value={r.id}>
+                                            {r.title} · {r.id}
+                                        </option>
+                                    ))}
+                            </optgroup>
+                            {[
+                                { label: 'Agents', items: agents },
+                                { label: 'Skills', items: skills },
+                            ].map(({ label, items }) => (
+                                <optgroup key={label} label={label}>
+                                    {items.map((r) => (
+                                        <option key={r.id} value={r.id}>
+                                            {r.name}
+                                        </option>
+                                    ))}
+                                </optgroup>
+                            ))}
+                        </Select>
+                    </FieldLabel>
+                    {selectedMission && (
+                        <FieldLabel>
+                            {noun === 'thread' ? 'Thread' : 'Chat'}
+                            <Select value={conversation} onChange={(e) => setConversation(e.target.value)}>
+                                <option value="">All {noun}s</option>
+                                {conversations.map((t) => (
+                                    <option key={t.id} value={t.id}>
+                                        {t.title}
+                                    </option>
+                                ))}
+                            </Select>
+                        </FieldLabel>
+                    )}
+                    <CheckLabel>
+                        <input
+                            type="checkbox"
+                            checked={delegable}
+                            onChange={(e) => setDelegable(e.target.checked)}
+                        />
+                        Allow routines to use this access
+                    </CheckLabel>
+                    <Actions>
+                        <Button type="submit" tone="primary">
+                            Add access
+                        </Button>
+                        <Button onClick={() => setAdding(false)}>Cancel</Button>
+                    </Actions>
+                </form>
             )}
-            <CheckLabel>
-                <input type="checkbox" checked={delegable} onChange={(e) => setDelegable(e.target.checked)} />
-                Allow routines to use this access
-            </CheckLabel>
-            <Actions>
-                <Button onClick={() => update('grant', { target: conversation || target, role, delegable })}>
-                    Add access
-                </Button>
-            </Actions>
             {error && <FieldError>{error}</FieldError>}
         </Section>
     );

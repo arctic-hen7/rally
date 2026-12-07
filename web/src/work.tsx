@@ -1,10 +1,11 @@
 import { ChatComposer } from './chat';
 import { FieldError, Panel, PanelBody, PanelHeader } from './components/layout';
 import { useEffect, useState } from 'react';
-import { ChevronRight, CircleHelp, OctagonPause, PanelRightClose, Radio, Sparkles, X } from 'lucide-react';
+import { ChevronRight, CircleHelp, OctagonPause, PanelRightClose, Sparkles } from 'lucide-react';
 import { api } from './api';
 import { IconButton, Actions, Button, Input, FieldLabel } from './components/controls';
 import { Body } from './components/markdown';
+import { Avatar } from './components/identity';
 
 function Questions({ q, run, changed }: any) {
     const [answers, setAnswers] = useState<Record<string, string>>({}),
@@ -121,32 +122,35 @@ export function Working({ id, close, tick, refresh }: any) {
     }, [id]);
     if (!run)
         return (
-            <Panel>
+            <Panel className="working">
                 <PanelHeader>
                     Agent activity
-                    <IconButton title="Close" onClick={close}>
-                        <X />
+                    <IconButton title="Close activity" onClick={close}>
+                        <PanelRightClose />
                     </IconButton>
                 </PanelHeader>
-                <p>{error || 'Connecting…'}</p>
+                <PanelBody>
+                    {error ? <FieldError>{error}</FieldError> : <p className="text-muted">Connecting…</p>}
+                </PanelBody>
             </Panel>
         );
     const active = ['working', 'queued', 'interrupted', 'stopping', 'continuing'].includes(run.status);
     return (
         <Panel className="working">
             <PanelHeader>
-                <Radio size={16} />
-                <b>Agent activity</b>
+                <Avatar small agent name={run.name} />
+                <b>{run.name}</b>
+                <span className="flex min-w-0 items-center gap-1.5 truncate text-xs font-normal text-muted">
+                    <i
+                        className={`size-1.5 shrink-0 rounded-full ${active ? 'animate-pulse bg-green-mark motion-reduce:animate-none' : 'bg-muted'}`}
+                    />
+                    {run.status} · {run.model}
+                </span>
                 <IconButton title="Close activity" onClick={close}>
                     <PanelRightClose />
                 </IconButton>
             </PanelHeader>
             <PanelBody>
-                <h2>@{run.name}</h2>
-                <div className="my-2 flex flex-wrap items-center gap-2 text-xs text-muted">
-                    <i className={`size-2 rounded-full ${active ? 'bg-green-mark' : 'bg-muted'}`} />
-                    {run.status} <span>· {run.model}</span>
-                </div>
                 {run.partial && <Body text={run.partial} />}
                 {run.activity
                     ?.filter((m: any) => m.source !== 'agent')

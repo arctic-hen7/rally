@@ -13,6 +13,7 @@ export type Field = {
 };
 export type Form = {
     title: string;
+    intro?: string;
     fields: Field[];
     op?: string;
     initial?: Data;

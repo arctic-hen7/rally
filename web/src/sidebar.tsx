@@ -1,8 +1,7 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
     Bot,
     ChevronRight,
-    Flag,
     Inbox,
     Library,
     MessagesSquare,
@@ -19,7 +18,6 @@ import { kindOf, type Kind, type Place } from './place';
 
 const navigation = [
     ['Inbox', Inbox],
-    ['Missions', Flag],
     ['Agents', Bot],
     ['Skills', Library],
     ['Routines', Webhook],
@@ -44,11 +42,37 @@ type SidebarProps = {
     close: () => void;
 };
 
-function Group({ title, add, children }: { title: string; add: () => void; children: ReactNode }) {
+// A section of places; `open` makes its heading lead to the full catalogue
+function Group({
+    title,
+    add,
+    open,
+    current,
+    children,
+}: {
+    title: string;
+    add: () => void;
+    open?: () => void;
+    current?: boolean;
+    children: ReactNode;
+}) {
     return (
         <section className="group/section">
             <header className="flex h-7 items-center justify-between ps-2.5 pe-0.5 pointer-coarse:h-11">
-                <h2 className="text-xs font-medium text-muted">{title}</h2>
+                <h2 className="text-xs font-medium text-muted">
+                    {open ? (
+                        <button
+                            className="-mx-1.5 rounded-md px-1.5 py-0.5 hover:bg-hover hover:text-ink aria-[current]:bg-selection aria-[current]:text-ink"
+                            title={'All ' + title.toLowerCase()}
+                            aria-current={current ? 'page' : undefined}
+                            onClick={open}
+                        >
+                            {title}
+                        </button>
+                    ) : (
+                        title
+                    )}
+                </h2>
                 <IconButton
                     className="size-6! opacity-0 group-hover/section:opacity-100 focus-visible:opacity-100 pointer-coarse:size-11! pointer-coarse:opacity-100 [&>svg]:size-3.5!"
                     title={'New ' + title.toLowerCase().replace(/s$/, '')}
@@ -80,6 +104,11 @@ export function Sidebar({
     close,
 }: SidebarProps) {
     const [collapsed, setCollapsed] = useState<string[]>([]);
+    const places = useRef<HTMLDivElement>(null);
+    // Reveal the open place when it was reached from elsewhere, such as search or the inbox
+    useEffect(() => {
+        places.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest' });
+    }, [missionId, threadId]);
     const of = (kind: Kind) => missions.filter((row) => kindOf(row) === kind);
     const current = (row: Mission) => page === 'Mission' && missionId === row.id;
     const tree = (row: Mission, icon: ReactNode) => (
@@ -157,7 +186,10 @@ export function Sidebar({
                         </RowButton>
                     ))}
                 </nav>
-                <div className="-mx-2 mt-4 min-h-12 flex-1 space-y-4 overflow-y-auto overscroll-contain px-2 pb-3 [@media(max-height:480px)]:flex-none [@media(max-height:480px)]:overflow-visible">
+                <div
+                    ref={places}
+                    className="-mx-2 mt-4 min-h-12 flex-1 space-y-4 overflow-y-auto overscroll-contain px-2 pb-3 [@media(max-height:480px)]:flex-none [@media(max-height:480px)]:overflow-visible"
+                >
                     <Group title="Bot chats" add={() => newMission(undefined, 'bot')}>
                         {bots.map((row) => (
                             <RowButton
@@ -176,7 +208,12 @@ export function Sidebar({
                         {workspaces.map((row) => tree(row, <MessagesSquare />))}
                         {!workspaces.length && empty('Create a workspace', 'workspace')}
                     </Group>
-                    <Group title="Missions" add={() => newMission()}>
+                    <Group
+                        title="Missions"
+                        add={() => newMission()}
+                        open={() => nav('Missions')}
+                        current={page === 'Missions'}
+                    >
                         {topics.map((topic) => {
                             const rows = of('mission').filter((row) => row.topic === topic.slug);
                             const expanded = !collapsed.includes(topic.slug);
@@ -212,7 +249,11 @@ export function Sidebar({
                                             <Plus />
                                         </IconButton>
                                     </div>
-                                    {expanded && <div className="grid grid-cols-[minmax(0,1fr)] gap-px">{rows.map(mission)}</div>}
+                                    {expanded && (
+                                        <div className="grid grid-cols-[minmax(0,1fr)] gap-px">
+                                            {rows.map(mission)}
+                                        </div>
+                                    )}
                                 </div>
                             );
                         })}

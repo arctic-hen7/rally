@@ -2,13 +2,13 @@ import { TransportLabel } from './git-routing';
 import { ResourceAccess } from './access';
 import { Webhooks } from './triggers';
 import { useEffect, useState } from 'react';
-import { Bot, ChevronRight, GitBranch, Library, Play, Plus, Webhook, X } from 'lucide-react';
+import { Bot, ChevronRight, GitBranch, Library, MessageCircle, Play, Plus, Webhook, X } from 'lucide-react';
 import { api } from './api';
 import { choice, options, required } from './forms';
 import { IconButton, Actions, Button, RowButton } from './components/controls';
 import {
     FieldError,
-    EmptyState,
+    Collection,
     Section,
     Page,
     Panel,
@@ -17,6 +17,27 @@ import {
     TopBar,
 } from './components/layout';
 import { Body } from './components/markdown';
+import { Avatar } from './components/identity';
+import { botFor, newPlaceForm } from './place';
+
+// Agents are most often used by talking to them, so link straight to that
+function BotChatLink({ agent, data, edit, nav }: any) {
+    const bot = botFor(data, agent.id);
+    return (
+        <Button
+            tone="primary"
+            className="justify-self-start"
+            onClick={() =>
+                bot
+                    ? nav('mission/' + bot.id)
+                    : edit(newPlaceForm('bot', data, { agent: agent.id, title: agent.name }))
+            }
+        >
+            <MessageCircle />
+            {bot ? 'Open bot chat' : 'Start a bot chat'}
+        </Button>
+    );
+}
 
 const skillFields = [
     required('name', 'Skill name'),
@@ -39,7 +60,7 @@ export const routineFields = [
     { key: 'triggers', label: 'Triggers', type: 'triggers' },
     { key: 'repos', label: 'Workspace repositories', type: 'repositories' },
 ];
-export function Manage({ page, data, edit, act, user, revision, refresh }: any) {
+export function Manage({ page, data, edit, act, user, revision, refresh, nav }: any) {
     const [selected, setSelected] = useState(''),
         [details, setDetails] = useState<any>(null),
         [error, setError] = useState('');
@@ -152,18 +173,37 @@ export function Manage({ page, data, edit, act, user, revision, refresh }: any) 
             </TopBar>
             <div className="flex min-h-0 min-w-0 flex-1">
                 <Page>
-                    {page === 'Routines' && <Webhooks edit={edit} revision={revision} act={act} />}
-                    <div className="divide-y divide-line/75">
+                    <Collection
+                        title={page === 'Routines' && 'Routines'}
+                        empty={
+                            <>
+                                No {page.toLowerCase()} yet.
+                                <Button tone="quiet" className="-my-1" onClick={add}>
+                                    <Plus />
+                                    Create{' '}
+                                    {page === 'Agents'
+                                        ? 'an agent'
+                                        : page === 'Skills'
+                                          ? 'a skill'
+                                          : 'a routine'}
+                                </Button>
+                            </>
+                        }
+                    >
                         {rows.map((r: any) => (
                             <RowButton
                                 key={r.id}
                                 aria-current={selected === r.id ? 'true' : undefined}
-                                className="resource-row"
+                                className="resource-row rounded-none px-4 py-3"
                                 onClick={() => setSelected(r.id)}
                             >
-                                <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-selection text-accent [&>svg]:size-4">
-                                    {icon}
-                                </span>
+                                {page === 'Agents' ? (
+                                    <Avatar agent name={r.name} />
+                                ) : (
+                                    <span className="grid size-8 shrink-0 place-items-center rounded-[9px] bg-selection text-accent [&>svg]:size-4">
+                                        {icon}
+                                    </span>
+                                )}
                                 <span className="grid min-w-0 gap-0.5">
                                     <b>{r.name}</b>
                                     <small>
@@ -181,24 +221,13 @@ export function Manage({ page, data, edit, act, user, revision, refresh }: any) 
                                 <ChevronRight className="ms-auto text-muted" />
                             </RowButton>
                         ))}
-                        {!rows.length && (
-                            <EmptyState icon={icon} title={`No ${page.toLowerCase()} yet`}>
-                                <Button onClick={add}>
-                                    Create{' '}
-                                    {page === 'Agents'
-                                        ? 'an agent'
-                                        : page === 'Skills'
-                                          ? 'a skill'
-                                          : 'a routine'}
-                                </Button>
-                            </EmptyState>
-                        )}
-                    </div>
+                    </Collection>
+                    {page === 'Routines' && <Webhooks edit={edit} revision={revision} act={act} />}
                 </Page>
                 {selected && details?.id === selected && (
                     <Panel>
                         <PanelHeader>
-                            {icon}
+                            {page === 'Agents' ? <Avatar small agent name={details.name} /> : icon}
                             <b>{details.name}</b>
                             <IconButton title="Close details" onClick={() => setSelected('')}>
                                 <X />
@@ -207,11 +236,16 @@ export function Manage({ page, data, edit, act, user, revision, refresh }: any) 
                         <PanelBody>
                             {page === 'Agents' ? (
                                 <>
-                                    <Section title="Model">
-                                        <code>{details.model}</code>
-                                    </Section>
-                                    <Section title="Reasoning effort">
-                                        <code>{details.effort}</code>
+                                    <Section title="Defaults">
+                                        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 [&>dd]:font-mono [&>dd]:text-ink">
+                                            <dt>Model</dt>
+                                            <dd>{details.model}</dd>
+                                            <dt>Reasoning effort</dt>
+                                            <dd>{details.effort}</dd>
+                                        </dl>
+                                        {data.agents.find((a: any) => a.id === selected)?.introduce && (
+                                            <BotChatLink agent={details} data={data} edit={edit} nav={nav} />
+                                        )}
                                     </Section>
                                     <Section title="Agent instructions">
                                         <Body text={details.instructions} />
