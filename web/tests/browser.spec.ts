@@ -270,20 +270,21 @@ test('sidebar thread navigation, status changes and full-height footer hover', a
 test('workspace settings save a status color and the new agent page supplies its model', async ({ page }) => {
     await page.getByRole('navigation').getByRole('button', { name: 'Agents' }).click();
     await page.getByRole('button', { name: 'New agent', exact: true }).click();
-    await expect(page.getByLabel('Model', { exact: true })).toHaveValue('gpt-6.2-sol');
-    const effort = page.getByLabel('Reasoning effort');
-    await expect(effort).toHaveValue('medium');
-    for (const level of ['max', 'ultra']) {
-        await expect(page.locator(`#effort-suggestions option[value="${level}"]`)).toHaveCount(1);
-    }
+    const model = page.getByRole('group', { name: 'Model' });
+    await expect(model.getByRole('button', { pressed: true })).toContainText('GPT-6.2-Sol');
+    const effort = (level: string) =>
+        page
+            .getByRole('radiogroup', { name: 'Reasoning effort' })
+            .getByRole('radio', { name: level, exact: true });
+    await expect(effort('medium')).toBeChecked();
     await page.getByLabel('Agent handle').fill('browser-reviewer');
     await expect(page.getByLabel('Agent instructions')).toHaveValue('');
-    await effort.fill('max');
+    await effort('max').click();
     await page.getByRole('button', { name: 'Create agent' }).click();
     await page.locator('.resource-row').filter({ hasText: 'browser-reviewer' }).click();
     await page.getByRole('button', { name: 'Edit agent' }).click();
-    await expect(effort).toHaveValue('max');
-    await effort.fill('ultra');
+    await expect(effort('max')).toBeChecked();
+    await effort('ultra').click();
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(page.locator('.side-pane').getByText('ultra', { exact: true })).toBeVisible();
     await page.locator('button.profile').click();
@@ -514,9 +515,10 @@ test.describe('Mobile workspace chat', () => {
         await expect(picker).toBeHidden();
         await message.tap();
         await picker.tap();
-        await page.getByRole('combobox', { name: 'Model', exact: true }).fill('chat-model');
-        await page.getByRole('button', { name: 'Reasoning effort' }).click();
-        await page.getByRole('button', { name: 'high', exact: true }).click();
+        await page.getByRole('button', { name: 'Custom model…' }).tap();
+        await page.getByLabel('Custom model').fill('chat-model');
+        await page.getByLabel('Custom model').press('Enter');
+        await page.getByRole('radio', { name: 'high', exact: true }).tap();
         await message.fill('ACCESS_FIXTURE ' + mission + ' HOLD');
         await message.press('Enter');
         await expect(page.getByRole('button', { name: 'Thinking', exact: true })).toBeVisible();
@@ -560,18 +562,20 @@ test('an addressed agent is preselected and mixed busy and idle agents can be qu
     const picker = conversation.getByRole('button', { name: 'Model picker' });
     await message.fill('@' + name + ' check');
     await picker.click();
-    await expect(conversation.getByRole('combobox', { name: 'Model', exact: true })).toHaveValue(
-        'peer-model',
-    );
-    await conversation.getByRole('button', { name: 'Close model picker' }).click();
+    await expect(
+        conversation.getByRole('group', { name: 'Model' }).getByRole('button', { pressed: true }),
+    ).toContainText('peer-model');
+    await page.keyboard.press('Escape');
     await expect(conversation.getByRole('button', { name: 'Send options' })).toHaveCount(0);
 
     await message.fill('@engineer @' + name + ' check');
     await picker.click();
     await conversation.getByRole('button', { name, exact: true }).click();
-    await conversation.getByRole('combobox', { name: 'Model', exact: true }).fill('peer-next');
-    await conversation.getByRole('button', { name: 'Reasoning effort' }).click();
-    await conversation.getByRole('button', { name: 'low', exact: true }).click();
+    await conversation.getByRole('button', { name: 'Custom model…' }).click();
+    await conversation.getByLabel('Custom model').fill('peer-next');
+    await conversation.getByLabel('Custom model').press('Enter');
+    await conversation.getByRole('radio', { name: 'low', exact: true }).click();
+    await page.keyboard.press('Escape');
     await conversation.getByRole('button', { name: 'Send options' }).click();
     await conversation.getByRole('button', { name: 'Queue for next turn' }).click();
     async function runs() {

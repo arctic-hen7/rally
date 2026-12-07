@@ -89,7 +89,7 @@ for line in sys.stdin:
         send({"id": req, "result": {"nextCursor": None, "data": [
             {"model": "gpt-6.2-sol", "displayName": "GPT-6.2-Sol", "description": "Everyday work",
              "hidden": False, "isDefault": True, "defaultReasoningEffort": "medium",
-             "supportedReasoningEfforts": [effort(e) for e in ("low", "medium", "high")]},
+             "supportedReasoningEfforts": [effort(e) for e in ("low", "medium", "high", "xhigh", "max", "ultra")]},
             {"model": "fixture-hidden", "displayName": "Hidden", "description": "", "hidden": True,
              "isDefault": False, "defaultReasoningEffort": "low", "supportedReasoningEfforts": []},
         ]}})

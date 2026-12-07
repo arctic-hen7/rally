@@ -19,6 +19,7 @@ import {
 import { Body } from './components/markdown';
 import { Avatar } from './components/identity';
 import { botFor, newPlaceForm } from './place';
+import { effortAfter, type Model } from './models';
 
 // Agents are most often used by talking to them, so link straight to that
 function BotChatLink({ agent, data, edit, nav }: any) {
@@ -44,13 +45,9 @@ const skillFields = [
     required('description', 'Description'),
     required('body', 'Instructions', 'markdown'),
 ];
-export const roleFields = [
+const roleFields = (models: Model[]) => [
     required('name', 'Agent handle'),
-    required('model', 'Model'),
-    {
-        ...required('effort', 'Reasoning effort'),
-        suggestions: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
-    },
+    { key: 'model', label: 'Model', type: 'model', models },
     { key: 'instructions', label: 'Agent instructions', type: 'area' },
 ];
 export const routineFields = [
@@ -91,16 +88,17 @@ export function Manage({ page, data, edit, act, user, revision, refresh, nav }: 
             current = false;
         };
     }, [page, selected, revision]);
+    const preferred = (data.models.find((m: Model) => m.default) ?? data.models[0])?.id ?? '';
     const add = () => {
         if (page === 'Agents')
             edit({
                 title: 'New agent',
                 op: 'agent.create',
                 fields: [
-                    ...roleFields,
+                    ...roleFields(data.models),
                     { key: 'private', label: 'Make this agent private', type: 'checkbox' },
                 ],
-                initial: { model: 'gpt-6.2-sol', effort: 'medium' },
+                initial: { model: preferred, effort: effortAfter(data.models, preferred, 'medium') },
                 submit: 'Create agent',
             });
         if (page === 'Skills')
@@ -257,7 +255,7 @@ export function Manage({ page, data, edit, act, user, revision, refresh, nav }: 
                                                     title: 'Edit agent',
                                                     op: 'agent.update',
                                                     initial: { ...details, agent: selected },
-                                                    fields: roleFields.slice(1),
+                                                    fields: roleFields(data.models).slice(1),
                                                 })
                                             }
                                         >

@@ -2,7 +2,8 @@ import { Timeline, ChatComposer } from './chat';
 import { gitRequestHelp, TransportLabel } from './git-routing';
 import { AccessRequest, ModelPicker } from './chat-options';
 import { MissionDetails } from './mission-details';
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { Menu } from './components/menu';
 import {
     Activity,
     Bell,
@@ -33,54 +34,6 @@ import { composerPlaceholder, kindOf, nounsFor, placeKey } from './place';
 
 const live = ['working', 'queued', 'interrupted', 'stopping', 'continuing'];
 const desktop = () => window.matchMedia('(min-width:761px)').matches;
-
-// A dropdown anchored under its trigger, closed by Escape or by focus leaving it
-function Menu({
-    label,
-    trigger,
-    className = '',
-    children,
-}: {
-    label: string;
-    trigger: (props: { 'aria-expanded': boolean; onClick: () => void }) => ReactNode;
-    className?: string;
-    children: (close: () => void) => ReactNode;
-}) {
-    const [open, setOpen] = useState(false);
-    const popover = useRef<HTMLDivElement>(null);
-    const close = () => setOpen(false);
-    // Keep the menu inside the conversation, which may sit beside a pane or on a phone
-    useLayoutEffect(() => {
-        const menu = popover.current;
-        if (!menu) return;
-        const bounds = (menu.closest('.conversation') ?? document.body).getBoundingClientRect();
-        const rect = menu.getBoundingClientRect();
-        const shift = Math.min(0, bounds.right - 8 - rect.right) || Math.max(0, bounds.left + 8 - rect.left);
-        menu.style.translate = `${shift}px 0`;
-    }, [open]);
-    return (
-        <div
-            className={`relative flex min-w-0 ${className}`}
-            onBlur={(e) => {
-                if (!e.currentTarget.contains(e.relatedTarget)) close();
-            }}
-            onKeyDown={(e) => {
-                if (e.key === 'Escape') close();
-            }}
-        >
-            {trigger({ 'aria-expanded': open, onClick: () => setOpen(!open) })}
-            {open && (
-                <div
-                    ref={popover}
-                    aria-label={label}
-                    className="popover absolute top-full z-20 mt-1 max-h-[45dvh] w-64 max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain rounded-panel border border-control bg-elevated p-1 shadow-panel [&_button]:w-full"
-                >
-                    {children(close)}
-                </div>
-            )}
-        </div>
-    );
-}
 
 export function Mission({
     m,
@@ -702,7 +655,7 @@ export function Mission({
                                         <ModelPicker
                                             key={tid}
                                             thread={tid}
-                                            available={all.agents.map((a: any) => a.model)}
+                                            models={all.models}
                                             agents={sessionAgents}
                                             mentioned={addressed.map((p) => p.id)}
                                             changed={refresh}

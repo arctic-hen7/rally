@@ -16,6 +16,7 @@ import { GitAccess } from './git-connections';
 import { RepositoryEditor, TriggerEditor } from './triggers';
 import { api, confirmMembershipChange, type Data } from './api';
 import type { Field, Form } from './forms';
+import { ModelFields } from './models';
 
 const MarkdownField = lazy(() => import('./markdown-editor'));
 
@@ -164,6 +165,15 @@ function EditorField({
                     change={(connection, confirm) =>
                         setData((current) => ({ ...current, connection, confirm }))
                     }
+                />
+            );
+        case 'model':
+            return (
+                <ModelFields
+                    models={field.models ?? []}
+                    model={data.model ?? ''}
+                    effort={data.effort ?? ''}
+                    change={(model, effort) => setData((current) => ({ ...current, model, effort }))}
                 />
             );
         case 'checkbox':

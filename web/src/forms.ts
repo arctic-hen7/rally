@@ -1,4 +1,5 @@
 import type { Data } from './api';
+import type { Model } from './models';
 
 export type Field = {
     key: string;
@@ -10,6 +11,7 @@ export type Field = {
     suggestions?: string[];
     required?: boolean;
     options?: { value: string; label: string }[];
+    models?: Model[];
 };
 export type Form = {
     title: string;

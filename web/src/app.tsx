@@ -26,6 +26,7 @@ const empty = {
     routines: [],
     groups: [],
     inbox: [],
+    models: [],
 };
 export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement | null) => void }) {
     const [me, setMe] = useState<any>(undefined),
@@ -69,6 +70,7 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
             ['routines', 'routine.list'],
             ['groups', 'group.list'],
             ['inbox', 'inbox.list'],
+            ['models', 'models.list'],
         ];
         Promise.all(entries.map(async ([key, op]) => [key, await api(op)] as const))
             .then((pairs) => {

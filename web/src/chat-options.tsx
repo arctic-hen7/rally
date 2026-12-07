@@ -1,159 +1,98 @@
-import { useEffect, useId, useState } from 'react';
-import { ArrowLeft, ChevronRight, Plus, SlidersHorizontal, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Plus, SlidersHorizontal } from 'lucide-react';
+import { Menu } from './components/menu';
+import { catalogued, effortAfter, effortsFor, EffortChoice, ModelList, type Model } from './models';
 import { Modal } from './components/dialog';
 import { api } from './api';
-import {
-    Actions,
-    Button,
-    CheckLabel,
-    FieldLabel,
-    IconButton,
-    Input,
-    RowButton,
-    Select,
-} from './components/controls';
+import { Actions, Button, CheckLabel, FieldLabel, IconButton, Select } from './components/controls';
 import { FieldError, Notice, Section } from './components/layout';
 
 type Agent = { id: string; name: string; model: string; effort: string };
 type Resource = { id: string; title: string; kind?: string };
 
+// Chooses the model and effort an agent uses for future turns in this conversation
 export function ModelPicker({
     thread,
     agents,
     mentioned,
-    available,
+    models,
     changed,
 }: {
     thread: string;
     agents: Agent[];
     mentioned: string[];
-    available: string[];
+    models: Model[];
     changed: () => void;
 }) {
-    const [step, setStep] = useState(''),
-        [agent, setAgent] = useState<Agent>(),
-        [model, setModel] = useState(''),
-        [error, setError] = useState('');
-    const choices = useId();
     const matched = agents.filter((a) => mentioned.includes(a.id));
-    const initial = matched.length === 1 ? matched[0] : agents.length === 1 ? agents[0] : undefined;
-    function choose(a: Agent) {
-        setAgent(a);
-        setModel(a.model);
-        setStep('Model');
-    }
-    async function save(effort: string) {
+    const [picked, setPicked] = useState(''),
+        [chosen, setChosen] = useState<Agent>(),
+        [error, setError] = useState('');
+    const listed =
+        agents.find((a) => a.id === picked) ?? (matched.length === 1 ? matched[0] : undefined) ?? agents[0];
+    if (!listed) return null;
+    // Show a choice immediately rather than waiting for the conversation to refresh
+    const agent = chosen?.id === listed.id ? chosen : listed;
+    async function save(model: string, effort: string) {
+        setChosen({ ...agent, model, effort });
         try {
-            await api('thread.model', { thread, agent: agent!.id, model, effort });
-            setStep('');
+            await api('thread.model', { thread, agent: agent.id, model, effort });
+            setError('');
             changed();
         } catch (e: any) {
             setError(e.message);
         }
     }
-    if (!agents.length) return null;
+    const current = catalogued(models, agent.model);
     return (
-        <div className="min-w-0 @min-[600px]/chat:relative">
-            <Button
-                tone="quiet"
-                title="Model picker"
-                aria-label="Model picker"
-                aria-expanded={!!step}
-                onClick={() => {
-                    setError('');
-                    if (step) setStep('');
-                    else if (initial) choose(initial);
-                    else setStep('Agent');
-                }}
-            >
-                <SlidersHorizontal />
-                <span className="max-w-32 truncate">{initial?.model || 'Model'}</span>
-            </Button>
-            {step && (
-                <div
-                    className="absolute bottom-full left-0 z-20 mb-2 max-h-[45dvh] w-56 max-w-[64vw] overflow-auto rounded-panel border border-control bg-elevated p-2 shadow-panel"
-                    onKeyDown={(e) => {
-                        if (e.key === 'Escape') setStep('');
-                    }}
-                >
-                    <div className="flex items-center gap-1 text-xs font-semibold">
-                        {(step === 'Effort' || (step === 'Model' && !initial)) && (
-                            <IconButton
-                                title="Back"
-                                onClick={() => setStep(step === 'Effort' ? 'Model' : 'Agent')}
-                            >
-                                <ArrowLeft />
-                            </IconButton>
-                        )}
-                        {step}
-                        <IconButton
-                            className="ms-auto"
-                            title="Close model picker"
-                            onClick={() => setStep('')}
-                        >
-                            <X />
-                        </IconButton>
-                    </div>
-                    {step === 'Agent' &&
-                        agents.map((a) => (
-                            <RowButton key={a.id} onClick={() => choose(a)}>
-                                {a.name}
-                                <ChevronRight />
-                            </RowButton>
-                        ))}
-                    {step === 'Model' && (
-                        <form
-                            onSubmit={(e) => {
-                                e.preventDefault();
-                                setStep('Effort');
-                            }}
-                        >
-                            <Input
-                                aria-label="Model"
-                                list={choices}
-                                required
-                                autoFocus
-                                value={model}
-                                onChange={(e) => setModel(e.target.value)}
-                            />
-                            <datalist id={choices}>
-                                {Array.from(new Set([...available, ...agents.map((a) => a.model)])).map(
-                                    (name) => (
-                                        <option value={name} key={name} />
-                                    ),
-                                )}
-                            </datalist>
-                            <Button type="submit" disabled={!model.trim()}>
-                                Reasoning effort <ChevronRight />
-                            </Button>
-                        </form>
+        <Menu
+            label="Model picker"
+            above
+            className="[&>.popover]:w-80"
+            trigger={(props) => (
+                <Button tone="quiet" title="Model picker" aria-label="Model picker" {...props}>
+                    <SlidersHorizontal />
+                    <span className="max-w-40 truncate">{current?.name ?? agent.model}</span>
+                    <span className="text-muted/70 max-sm:hidden">{agent.effort}</span>
+                </Button>
+            )}
+        >
+            {() => (
+                <div className="grid gap-3 p-1.5">
+                    {agents.length > 1 && (
+                        <div role="group" aria-label="Agent" className="flex flex-wrap gap-1">
+                            {agents.map((a) => (
+                                <Button
+                                    key={a.id}
+                                    tone="quiet"
+                                    className="min-h-7! px-2!"
+                                    aria-pressed={a.id === agent.id}
+                                    onClick={() => setPicked(a.id)}
+                                >
+                                    {a.name}
+                                </Button>
+                            ))}
+                        </div>
                     )}
-                    {step === 'Effort' &&
-                        Array.from(
-                            new Set([
-                                'none',
-                                'minimal',
-                                'low',
-                                'medium',
-                                'high',
-                                'xhigh',
-                                'max',
-                                'ultra',
-                                agent!.effort,
-                            ]),
-                        ).map((effort) => (
-                            <RowButton
-                                key={effort}
-                                aria-pressed={agent!.effort === effort}
-                                onClick={() => save(effort)}
-                            >
-                                {effort}
-                            </RowButton>
-                        ))}
+                    <ModelList
+                        key={agent.id}
+                        models={models}
+                        value={agent.model}
+                        choose={(model) => save(model, effortAfter(models, model, agent.effort))}
+                    />
+                    <div className="grid gap-1.5 border-t border-line px-1 pt-3">
+                        <small>Reasoning effort</small>
+                        <EffortChoice
+                            options={effortsFor(models, agent.model, agent.effort)}
+                            value={agent.effort}
+                            describe={(e) => current?.efforts.find((x) => x.id === e)?.description}
+                            choose={(effort) => save(agent.model, effort)}
+                        />
+                    </div>
                     {error && <FieldError>{error}</FieldError>}
                 </div>
             )}
-        </div>
+        </Menu>
     );
 }
 
