@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Plus, SlidersHorizontal } from 'lucide-react';
 import { Menu } from './components/menu';
-import { catalogued, effortAfter, effortsFor, EffortChoice, ModelList, type Model } from './models';
+import { catalogued, effortAfter, effortsFor, EffortChoice, ModelSelect, type Model } from './models';
 import { Modal } from './components/dialog';
 import { api } from './api';
 import { Actions, Button, CheckLabel, FieldLabel, IconButton, Select } from './components/controls';
@@ -74,7 +74,7 @@ export function ModelPicker({
                             ))}
                         </div>
                     )}
-                    <ModelList
+                    <ModelSelect
                         key={agent.id}
                         models={models}
                         value={agent.model}

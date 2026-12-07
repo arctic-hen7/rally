@@ -270,8 +270,7 @@ test('sidebar thread navigation, status changes and full-height footer hover', a
 test('workspace settings save a status color and the new agent page supplies its model', async ({ page }) => {
     await page.getByRole('navigation').getByRole('button', { name: 'Agents' }).click();
     await page.getByRole('button', { name: 'New agent', exact: true }).click();
-    const model = page.getByRole('group', { name: 'Model' });
-    await expect(model.getByRole('button', { pressed: true })).toContainText('GPT-6.2-Sol');
+    await expect(page.getByRole('button', { name: 'Model', exact: true })).toContainText('GPT-6.2-Sol');
     const effort = page.getByRole('slider', { name: 'Reasoning effort' });
     const levels = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
     await expect(effort).toHaveAttribute('aria-valuetext', 'medium');
@@ -513,6 +512,7 @@ test.describe('Mobile workspace chat', () => {
         await expect(picker).toBeHidden();
         await message.tap();
         await picker.tap();
+        await page.getByRole('button', { name: 'Model', exact: true }).tap();
         await page.getByRole('button', { name: 'Custom model…' }).tap();
         await page.getByLabel('Custom model').fill('chat-model');
         await page.getByLabel('Custom model').press('Enter');
@@ -563,15 +563,16 @@ test('an addressed agent is preselected and mixed busy and idle agents can be qu
     const picker = conversation.getByRole('button', { name: 'Model picker' });
     await message.fill('@' + name + ' check');
     await picker.click();
-    await expect(
-        conversation.getByRole('group', { name: 'Model' }).getByRole('button', { pressed: true }),
-    ).toContainText('peer-model');
+    await expect(conversation.getByRole('button', { name: 'Model', exact: true })).toContainText(
+        'peer-model',
+    );
     await page.keyboard.press('Escape');
     await expect(conversation.getByRole('button', { name: 'Send options' })).toHaveCount(0);
 
     await message.fill('@engineer @' + name + ' check');
     await picker.click();
     await conversation.getByRole('button', { name, exact: true }).click();
+    await conversation.getByRole('button', { name: 'Model', exact: true }).click();
     await conversation.getByRole('button', { name: 'Custom model…' }).click();
     await conversation.getByLabel('Custom model').fill('peer-next');
     await conversation.getByLabel('Custom model').press('Enter');

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { Check, Plus } from 'lucide-react';
+import { Check, ChevronDown, Plus } from 'lucide-react';
 import { Input, RowButton } from './components/controls';
 
 // One entry of the harness catalogue served by `models.list`
@@ -28,7 +28,9 @@ export function effortAfter(models: Model[], id: string, effort: string) {
     return !model || model.efforts.some((e) => e.id === effort) ? effort : model.effort;
 }
 
-export function ModelList({
+// A field showing the chosen model that expands in place into the catalogue,
+// so long catalogues don't push the effort control out of reach
+export function ModelSelect({
     models,
     value,
     choose,
@@ -37,15 +39,25 @@ export function ModelList({
     value: string;
     choose: (id: string) => void;
 }) {
-    const custom = !!value && !catalogued(models, value);
-    const [typing, setTyping] = useState(false),
+    const current = catalogued(models, value);
+    const custom = !!value && !current;
+    const [open, setOpen] = useState(false),
+        [typing, setTyping] = useState(false),
         [draft, setDraft] = useState(custom ? value : '');
+    const field = useRef<HTMLButtonElement>(null);
+    // Return focus to the field first so a surrounding menu doesn't see focus leave
+    function pick(id: string) {
+        field.current?.focus();
+        setOpen(false);
+        setTyping(false);
+        choose(id);
+    }
     const row = (id: string, name: string, description?: string) => (
         <RowButton
             key={id}
             aria-pressed={id === value}
             className="items-start! py-2 [&>span]:grid [&>span]:min-w-0 [&>span]:gap-0.5"
-            onClick={() => choose(id)}
+            onClick={() => pick(id)}
         >
             <span>
                 <span className="truncate text-ink">{name}</span>
@@ -55,34 +67,61 @@ export function ModelList({
         </RowButton>
     );
     return (
-        <div role="group" aria-label="Model" className="grid gap-px">
-            {models.map((m) => row(m.id, m.name, m.description))}
-            {custom && row(value, value, 'Custom model')}
-            {typing ? (
-                <form
-                    className="flex gap-1.5 p-1"
-                    onSubmit={(e) => {
-                        e.preventDefault();
-                        if (draft.trim()) choose(draft.trim());
-                    }}
+        <div className="grid min-w-0 gap-1">
+            <button
+                ref={field}
+                type="button"
+                aria-label="Model"
+                aria-expanded={open}
+                className="flex min-h-10 w-full min-w-0 items-center gap-2 rounded-control border border-control bg-sidebar px-3 py-1.5 text-left hover:border-muted/60 aria-expanded:border-accent pointer-coarse:min-h-11 [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-muted [&>svg]:transition-transform aria-expanded:[&>svg]:rotate-180 motion-reduce:[&>svg]:transition-none"
+                onClick={() => setOpen(!open)}
+            >
+                <span className="grid min-w-0 flex-1">
+                    <span className="truncate text-[13px] text-ink">
+                        {current?.name ?? (value || 'Choose a model')}
+                    </span>
+                    {(current?.description || custom) && (
+                        <small className="truncate">{current?.description ?? 'Custom model'}</small>
+                    )}
+                </span>
+                <ChevronDown />
+            </button>
+            {open && (
+                <div
+                    role="group"
+                    aria-label="Models"
+                    className="grid max-h-64 gap-px overflow-y-auto overscroll-contain rounded-control border border-line bg-sidebar p-1"
                 >
-                    <Input
-                        autoFocus
-                        required
-                        aria-label="Custom model"
-                        placeholder="Provider model ID"
-                        className="py-1.5 font-mono text-[13px]"
-                        value={draft}
-                        onChange={(e) => setDraft(e.target.value)}
-                    />
-                </form>
-            ) : (
-                <RowButton className="text-muted" onClick={() => setTyping(true)}>
-                    <Plus />
-                    Custom model…
-                </RowButton>
+                    {models.map((m) => row(m.id, m.name, m.description))}
+                    {custom && row(value, value, 'Custom model')}
+                    {typing ? (
+                        <div className="p-1">
+                            <Input
+                                autoFocus
+                                aria-label="Custom model"
+                                placeholder="Provider model ID, then Enter"
+                                className="py-1.5 font-mono text-[13px]"
+                                value={draft}
+                                onChange={(e) => setDraft(e.target.value)}
+                                onKeyDown={(e) => {
+                                    // Not a nested form: the agent editor is already one
+                                    if (e.key !== 'Enter') return;
+                                    e.preventDefault();
+                                    if (draft.trim()) pick(draft.trim());
+                                }}
+                            />
+                        </div>
+                    ) : (
+                        <RowButton className="text-muted" onClick={() => setTyping(true)}>
+                            <Plus />
+                            Custom model…
+                        </RowButton>
+                    )}
+                    {!models.length && (
+                        <small className="px-2.5 py-1">The harness hasn’t listed any models.</small>
+                    )}
+                </div>
             )}
-            {!models.length && <small className="px-2.5 py-1">The harness hasn’t listed any models.</small>}
         </div>
     );
 }
@@ -167,13 +206,11 @@ export function ModelFields({
         <>
             <div className="grid gap-2">
                 <span className={label}>Model</span>
-                <div className="max-h-80 overflow-y-auto rounded-control border border-control bg-sidebar p-1">
-                    <ModelList
-                        models={models}
-                        value={model}
-                        choose={(id) => change(id, effortAfter(models, id, effort))}
-                    />
-                </div>
+                <ModelSelect
+                    models={models}
+                    value={model}
+                    choose={(id) => change(id, effortAfter(models, id, effort))}
+                />
             </div>
             <div className="rounded-control border border-control bg-sidebar px-3 py-2.5">
                 <EffortChoice
