@@ -272,19 +272,17 @@ test('workspace settings save a status color and the new agent page supplies its
     await page.getByRole('button', { name: 'New agent', exact: true }).click();
     const model = page.getByRole('group', { name: 'Model' });
     await expect(model.getByRole('button', { pressed: true })).toContainText('GPT-6.2-Sol');
-    const effort = (level: string) =>
-        page
-            .getByRole('radiogroup', { name: 'Reasoning effort' })
-            .getByRole('radio', { name: level, exact: true });
-    await expect(effort('medium')).toBeChecked();
+    const effort = page.getByRole('slider', { name: 'Reasoning effort' });
+    const levels = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+    await expect(effort).toHaveAttribute('aria-valuetext', 'medium');
     await page.getByLabel('Agent handle').fill('browser-reviewer');
     await expect(page.getByLabel('Agent instructions')).toHaveValue('');
-    await effort('max').click();
+    await effort.fill(String(levels.indexOf('max')));
     await page.getByRole('button', { name: 'Create agent' }).click();
     await page.locator('.resource-row').filter({ hasText: 'browser-reviewer' }).click();
     await page.getByRole('button', { name: 'Edit agent' }).click();
-    await expect(effort('max')).toBeChecked();
-    await effort('ultra').click();
+    await expect(effort).toHaveAttribute('aria-valuetext', 'max');
+    await effort.fill(String(levels.indexOf('ultra')));
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(page.locator('.side-pane').getByText('ultra', { exact: true })).toBeVisible();
     await page.locator('button.profile').click();
@@ -518,7 +516,10 @@ test.describe('Mobile workspace chat', () => {
         await page.getByRole('button', { name: 'Custom model…' }).tap();
         await page.getByLabel('Custom model').fill('chat-model');
         await page.getByLabel('Custom model').press('Enter');
-        await page.getByRole('radio', { name: 'high', exact: true }).tap();
+        // Custom models offer the full effort scale, none through ultra
+        const effort = page.getByRole('slider', { name: 'Reasoning effort' });
+        await effort.fill('4');
+        await expect(effort).toHaveAttribute('aria-valuetext', 'high');
         await message.fill('ACCESS_FIXTURE ' + mission + ' HOLD');
         await message.press('Enter');
         await expect(page.getByRole('button', { name: 'Thinking', exact: true })).toBeVisible();
@@ -574,7 +575,9 @@ test('an addressed agent is preselected and mixed busy and idle agents can be qu
     await conversation.getByRole('button', { name: 'Custom model…' }).click();
     await conversation.getByLabel('Custom model').fill('peer-next');
     await conversation.getByLabel('Custom model').press('Enter');
-    await conversation.getByRole('radio', { name: 'low', exact: true }).click();
+    const effort = conversation.getByRole('slider', { name: 'Reasoning effort' });
+    await effort.fill('2');
+    await expect(effort).toHaveAttribute('aria-valuetext', 'low');
     await page.keyboard.press('Escape');
     await conversation.getByRole('button', { name: 'Send options' }).click();
     await conversation.getByRole('button', { name: 'Queue for next turn' }).click();

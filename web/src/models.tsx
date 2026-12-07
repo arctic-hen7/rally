@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Check, Plus } from 'lucide-react';
 import { Input, RowButton } from './components/controls';
 
@@ -87,6 +87,7 @@ export function ModelList({
     );
 }
 
+// An ordered scale, so a slider that names only the selected level
 export function EffortChoice({
     options,
     value,
@@ -98,25 +99,53 @@ export function EffortChoice({
     choose: (effort: string) => void;
     describe?: (effort: string) => string | undefined;
 }) {
+    const [draft, setDraft] = useState<string>();
+    const input = useRef<HTMLInputElement>(null);
+    const shown = draft ?? value;
+    const index = Math.max(0, options.indexOf(shown));
+    const commit = useRef(choose);
+    commit.current = choose;
+    // The native change event fires when a drag is released or a key is pressed
+    useEffect(() => {
+        const slider = input.current!;
+        const release = () => {
+            const effort = options[slider.valueAsNumber];
+            setDraft(undefined);
+            if (effort) commit.current(effort);
+        };
+        slider.addEventListener('change', release);
+        return () => slider.removeEventListener('change', release);
+    }, [options.join()]);
+    const last = Math.max(1, options.length - 1);
+    const description = describe?.(shown);
     return (
-        <div
-            role="radiogroup"
-            aria-label="Reasoning effort"
-            className="grid auto-cols-fr grid-flow-col gap-1 rounded-control bg-sidebar p-1"
-        >
-            {options.map((effort) => (
-                <button
-                    key={effort}
-                    type="button"
-                    role="radio"
-                    aria-checked={effort === value}
-                    title={describe?.(effort)}
-                    className="min-h-7 rounded-md px-1 text-xs text-muted hover:text-ink aria-checked:bg-elevated aria-checked:font-medium aria-checked:text-ink aria-checked:shadow-sm pointer-coarse:min-h-10"
-                    onClick={() => choose(effort)}
-                >
-                    {effort}
-                </button>
-            ))}
+        <div className="grid gap-2">
+            <div className="flex items-baseline justify-between gap-3 text-[13px]">
+                <span className="font-medium text-secondary">Reasoning effort</span>
+                <span className="font-medium text-ink capitalize">{shown}</span>
+            </div>
+            <input
+                ref={input}
+                type="range"
+                aria-label="Reasoning effort"
+                aria-valuetext={shown}
+                min={0}
+                max={options.length - 1}
+                step={1}
+                value={index}
+                onChange={(e) => setDraft(options[e.target.valueAsNumber])}
+                style={{ '--fill': `${(index / last) * 100}%` } as CSSProperties}
+                className="effort-slider h-5 w-full cursor-pointer appearance-none bg-transparent pointer-coarse:h-9"
+            />
+            <div aria-hidden="true" className="-mt-1.5 flex justify-between px-1.5">
+                {options.map((effort, i) => (
+                    <i
+                        key={effort}
+                        className={`size-1 rounded-full ${i <= index ? 'bg-accent/70' : 'bg-control'}`}
+                    />
+                ))}
+            </div>
+            {description && description.toLowerCase() !== shown.toLowerCase() && <small>{description}</small>}
         </div>
     );
 }
@@ -146,8 +175,7 @@ export function ModelFields({
                     />
                 </div>
             </div>
-            <div className="grid gap-2">
-                <span className={label}>Reasoning effort</span>
+            <div className="rounded-control border border-control bg-sidebar px-3 py-2.5">
                 <EffortChoice
                     options={effortsFor(models, model, effort)}
                     value={effort}

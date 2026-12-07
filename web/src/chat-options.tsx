@@ -80,8 +80,7 @@ export function ModelPicker({
                         value={agent.model}
                         choose={(model) => save(model, effortAfter(models, model, agent.effort))}
                     />
-                    <div className="grid gap-1.5 border-t border-line px-1 pt-3">
-                        <small>Reasoning effort</small>
+                    <div className="border-t border-line px-1.5 pt-3 pb-1">
                         <EffortChoice
                             options={effortsFor(models, agent.model, agent.effort)}
                             value={agent.effort}
