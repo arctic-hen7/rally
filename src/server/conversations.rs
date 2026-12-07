@@ -68,6 +68,11 @@ pub async fn create(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> 
     )
     .await?;
     let side = op == "thread.side";
+    let fresh = side && d["fresh"] == true;
+    if fresh && !d["message"].is_null() {
+        bail!("Choose a fresh session or a message to fork from");
+    }
+    let history = source.as_ref().filter(|_| !fresh);
     if m["kind"] == "bot" && op == "thread.create" {
         bail!("Use a side chat for a bot conversation")
     }
@@ -113,7 +118,7 @@ pub async fn create(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> 
         unique_title(&mut tx, &mid, &base, None).await?
     };
     sqlx::query("INSERT INTO threads(id,mission,title,kind,creator,ephemeral,auto_title) VALUES($1,$2,$3,'hosted',$4,$5,$6)").bind(&tid).bind(&mid).bind(title).bind(&a.uid).bind(side).bind(supplied.is_none() && source.is_none() && m["kind"]=="workspace").execute(&mut *tx).await?;
-    if let Some(source) = source.as_ref() {
+    if let Some(source) = history {
         sqlx::query("INSERT INTO messages(thread,author,actor,source,body,created,links,commits) SELECT $1,author,actor,source,body,created,links,commits FROM messages WHERE thread=$2 AND NOT silent AND ($3::bigint IS NULL OR id<=$3) ORDER BY id").bind(&tid).bind(field(source,"id")?).bind(d["message"].as_i64()).execute(&mut *tx).await?;
     }
     sqlx::query("INSERT INTO participants VALUES($1,$2)")
@@ -130,7 +135,7 @@ pub async fn create(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> 
     } else if let Some(t) = &source {
         sqlx::query("INSERT INTO participants SELECT $1,p.principal FROM participants p JOIN members m ON m.principal=p.principal AND m.mission=$3 JOIN agents a ON a.id=p.principal WHERE p.thread=$2").bind(&tid).bind(field(t,"id")?).bind(&mid).execute(&mut *tx).await?;
     }
-    if let Some(source) = source.as_ref()
+    if let Some(source) = history
         && d["message"].is_null()
     {
         // A collaborator forks the shared transcript. Native history can also contain private steering

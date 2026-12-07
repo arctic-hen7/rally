@@ -136,7 +136,7 @@ const OPS: &[(&str, &str, &str)] = &[
     ("thread.fork", "thread title message", "Fork a conversation"),
     (
         "thread.side",
-        "thread title message",
+        "thread title message fresh",
         "Open an ephemeral side conversation",
     ),
     (
@@ -478,6 +478,23 @@ const OPS: &[(&str, &str, &str)] = &[
     ("hooks.flush", "", "Retry pending captures"),
 ];
 
+const SWITCHES: &[&str] = &[
+    "silent",
+    "steer",
+    "share",
+    "delegable",
+    "preview",
+    "token-stdin",
+    "handover",
+    "confirm",
+    "fork",
+    "fresh",
+    "local",
+    "print-path",
+    "oidc",
+    "no-browser",
+];
+
 fn cli() -> Command {
     let mut root = Command::new("rally")
         .version(env!("CARGO_PKG_VERSION"))
@@ -512,23 +529,7 @@ fn cli() -> Command {
                 "refs" => "link",
                 k => k,
             });
-            if [
-                "silent",
-                "steer",
-                "share",
-                "delegable",
-                "preview",
-                "token-stdin",
-                "handover",
-                "confirm",
-                "fork",
-                "local",
-                "print-path",
-                "oidc",
-                "no-browser",
-            ]
-            .contains(&key)
-            {
+            if SWITCHES.contains(&key) {
                 arg = arg.action(ArgAction::SetTrue);
             }
             if ["mentions", "refs", "overwrite"].contains(&key) {
@@ -587,23 +588,7 @@ pub fn main() -> Result<()> {
     let keys = OPS.iter().find(|(k, _, _)| k == &op).unwrap().1;
     let mut d = json!({});
     for key in keys.split_whitespace() {
-        if [
-            "silent",
-            "steer",
-            "share",
-            "delegable",
-            "preview",
-            "token-stdin",
-            "handover",
-            "confirm",
-            "fork",
-            "local",
-            "print-path",
-            "oidc",
-            "no-browser",
-        ]
-        .contains(&key)
-        {
+        if SWITCHES.contains(&key) {
             if m.get_flag(key) {
                 d[key] = json!(true);
             }

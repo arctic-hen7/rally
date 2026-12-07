@@ -43,6 +43,8 @@ The example creates `~/rally/dev-12` and changes into it. For Zsh use `rally she
 
 Read a page of any transcript with `rally read THREAD --limit 60`. Pass `--before MESSAGE_ID` or `--after MESSAGE_ID` to continue in either direction.
 
+`rally thread fork --thread THREAD` creates a persistent fork. Use `rally thread side --thread THREAD` for an ephemeral session, adding `--fresh` when the task can start with an empty history. Both forms of side session archive when the work finishes.
+
 Use `rally open dev-12 --path DIRECTORY` to choose a checkout. Use `rally sync --path DIRECTORY` to update that registered checkout. For a workspace, `rally chat dev-12` starts a local native chat. It reuses a private temporary checkout for the current operating-system user, Rally account, server and workspace, syncing before each subsequent launch. Set `RALLY_LOCAL_HARNESS` to `codex` or `claude` to override automatic detection. Resume with `rally chat dev-12 --resume LOCAL_HARNESS_ID`. Install the standard Rally capture hooks for that client to publish the transcript. The native chat uses your local Rally identity.
 
 The mission root contains a marker, skill bundles and zero or more child checkouts. `rally path '#dev-12'` prints its location. Delete or move the root to retire it locally. `rally mission list --local` prunes stale registrations. A new profile has its own URL, token and `missions.json`. For example, add these aliases and configure each profile's directory once:
