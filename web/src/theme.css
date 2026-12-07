@@ -69,8 +69,9 @@
     pre {
         @apply max-w-full overflow-auto rounded-control bg-sidebar p-3 text-xs whitespace-pre-wrap wrap-anywhere;
     }
+    /* Navigation rows are links too; prose links colour themselves */
     a {
-        @apply text-accent;
+        color: inherit;
     }
     button:enabled,
     summary,
