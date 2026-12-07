@@ -3,9 +3,11 @@ mod auth;
 mod catalog;
 mod chat;
 mod connections;
+mod conversations;
 mod engine;
 mod git;
 mod notify;
+mod policy;
 pub mod provider;
 mod routines;
 mod routing;
@@ -61,6 +63,7 @@ pub struct Actor {
     run: Option<String>,
     routine: Option<String>,
     job: Option<String>,
+    scope: Option<policy::Scope>,
 }
 
 pub struct Error(anyhow::Error);
@@ -123,14 +126,14 @@ async fn execute(db: &PgPool, sql: &str, args: &[&str]) -> Result<()> {
 }
 
 fn admin(a: &Actor) -> Result<()> {
-    if !(a.owner || a.admin) || a.run.is_some() || a.routine.is_some() {
+    if !(a.owner || a.admin) || (a.routine.is_some() && a.scope.is_none()) {
         bail!("Access denied");
     }
     Ok(())
 }
 
 fn personal(a: &Actor) -> Result<()> {
-    if a.run.is_some() {
+    if a.run.is_some() && a.scope.is_none() {
         bail!("Access denied");
     }
     Ok(())
@@ -139,11 +142,8 @@ fn personal(a: &Actor) -> Result<()> {
 async fn mission(app: &App, a: &Actor, key: &str, write: bool) -> Result<String> {
     let mid = key.trim_start_matches('#').split(':').next().unwrap_or("");
     let ok: bool = if let Some(run) = &a.run {
-        if write {
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM runs r JOIN sessions s ON s.id=r.session JOIN threads t ON t.id=s.thread JOIN members m ON m.mission=t.mission AND m.principal=s.agent WHERE r.id=$1 AND t.mission=$2 AND r.status='working')").bind(run).bind(mid).fetch_one(&app.db).await?
-        } else {
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM runs r WHERE r.id=$1 AND r.status='working' AND (NOT EXISTS(SELECT 1 FROM unnest(r.readers) u WHERE NOT can_read(u,$2)) OR r.grants ? $2))").bind(run).bind(mid).fetch_one(&app.db).await?
-        }
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM runs WHERE id=$1 AND status='working' AND can_read(dispatcher,$2) AND (NOT EXISTS(SELECT 1 FROM unnest(readers) u WHERE NOT can_read(u,$2)) OR grants ? $2))")
+            .bind(run).bind(mid).fetch_one(&app.db).await?
     } else {
         sqlx::query_scalar("SELECT can_read($1,$2)")
             .bind(&a.uid)
@@ -151,6 +151,7 @@ async fn mission(app: &App, a: &Actor, key: &str, write: bool) -> Result<String>
             .fetch_one(&app.db)
             .await?
     };
+    let _ = write;
     if !ok {
         bail!("Access denied");
     }
@@ -166,29 +167,32 @@ async fn thread(app: &App, a: &Actor, data: &Value, write: bool) -> Result<Value
     let row = if raw.starts_with("th_") {
         one(
             &app.db,
-            "SELECT to_jsonb(t) FROM threads t WHERE id=$1",
+            "SELECT (to_jsonb(t)-'seed')||jsonb_build_object('surface',m.kind,'private',m.private,'fixed_agent',m.agent) FROM threads t JOIN missions m ON m.id=t.mission WHERE t.id=$1",
             &[raw],
         )
         .await?
     } else if let Some((mid, title)) = raw.split_once(':') {
-        one(&app.db,"SELECT to_jsonb(t) FROM threads t WHERE mission=$1 AND lower(title)=lower($2) ORDER BY created LIMIT 1",&[mid,title]).await?
+        one(&app.db,"SELECT (to_jsonb(t)-'seed')||jsonb_build_object('surface',m.kind,'private',m.private,'fixed_agent',m.agent) FROM threads t JOIN missions m ON m.id=t.mission WHERE mission=$1 AND lower(t.title)=lower($2) ORDER BY t.created LIMIT 1",&[mid,title]).await?
     } else {
         one(
             &app.db,
-            "SELECT to_jsonb(t) FROM threads t WHERE mission=$1 AND kind='main'",
+            "SELECT (to_jsonb(t)-'seed')||jsonb_build_object('surface',m.kind,'private',m.private,'fixed_agent',m.agent) FROM threads t JOIN missions m ON m.id=t.mission WHERE mission=$1 AND t.kind='main'",
             &[raw],
         )
         .await?
     };
     if let Err(e) = mission(app, a, field(&row, "mission")?, write).await {
         let allowed = if let Some(run) = &a.run {
-            !write && sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM runs WHERE id=$1 AND status='working' AND grants ? $2)").bind(run).bind(field(&row,"id")?).fetch_one(&app.db).await?
+            !write && sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM runs WHERE id=$1 AND status='working' AND grants ? $2 AND can_read(dispatcher,(SELECT mission FROM threads WHERE id=$2)))").bind(run).bind(field(&row,"id")?).fetch_one(&app.db).await?
         } else {
             false
         };
         if !allowed {
             return Err(e);
         }
+    }
+    if write && row["surface"] != "mission" && row["creator"] != a.uid {
+        bail!("Only the chat creator can contribute");
     }
     Ok(row)
 }
@@ -200,23 +204,27 @@ async fn rpc(
     Json(data): Json<Value>,
 ) -> ApiResult {
     let a = auth::actor(&app, &headers).await?;
+    policy::authorize(&app, &a, &op, &data).await?;
     let result = match op.as_str() {
+        s if s.starts_with("access.") || s.starts_with("instructions.") => {
+            policy::call(&app, &a, s, &data).await?
+        }
         s if s.starts_with("routing.") => routing::call(&app, &a, s, &data).await?,
         s if s.starts_with("connection.") => connections::call(&app, &a, s, &data).await?,
         "models.settings" => {
             admin(&a)?;
-            if data.get("model").is_some() {
-                execute(
-                    &app.db,
-                    "UPDATE model_settings SET wip=$1",
-                    &[field(&data, "model")?],
-                )
-                .await?;
-            }
-            let model: String = sqlx::query_scalar("SELECT wip FROM model_settings")
-                .fetch_one(&app.db)
-                .await?;
-            json!({"model":model,"provider":app.provider.status()})
+            let budget = data
+                .get("loop_budget")
+                .map(|b| {
+                    b.as_i64()
+                        .and_then(|n| i32::try_from(n).ok())
+                        .filter(|n| *n > 0)
+                        .ok_or_else(|| anyhow::anyhow!("Loop budget must be a positive integer"))
+                })
+                .transpose()?;
+            let row = sqlx::query("UPDATE model_settings SET wip=coalesce($1,wip),loop_budget=coalesce($2,loop_budget) RETURNING wip,loop_budget")
+                .bind(data.get("model").map(|_| field(&data, "model")).transpose()?).bind(budget).fetch_one(&app.db).await?;
+            json!({"model":row.get::<String,_>("wip"),"loop_budget":row.get::<i32,_>("loop_budget"),"provider":app.provider.status()})
         }
         s if s.starts_with("secrets.") => secrets::call(&app, &a, s, &data).await?,
         "resource.privacy" => access::privacy(&app, &a, &data).await?,
@@ -254,6 +262,9 @@ async fn live(State(app): State<App>, headers: HeaderMap) -> ApiResult {
     use axum::response::sse::{Event, KeepAlive, Sse};
     use tokio_stream::{StreamExt, wrappers::BroadcastStream};
     let a = auth::actor(&app, &headers).await?;
+    if a.scope.is_some() || a.job.is_some() {
+        return Err(anyhow::anyhow!("Access denied").into());
+    }
     let mut stop = app.shutdown.clone();
     let stream = BroadcastStream::new(app.events.subscribe())
         .then(move |evt| {

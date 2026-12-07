@@ -73,7 +73,7 @@ pub async fn enqueue(
         bail!("Routine disabled");
     }
     let jid = id("job");
-    sqlx::query("INSERT INTO jobs(id,routine,owner_id,payload,status,definition) VALUES($1,$2,$3,$4,'queued',$5)").bind(&jid).bind(field(r,"id")?).bind(field(r,"owner_id")?).bind(payload).bind(r).execute(&mut **tx).await?;
+    sqlx::query("INSERT INTO jobs(id,routine,owner_id,payload,status,definition,origin,policy) VALUES($1,$2,$3,$4,'queued',$5,$6,$7)").bind(&jid).bind(field(r,"id")?).bind(field(r,"owner_id")?).bind(payload).bind(r).bind(r["origin"].as_str()).bind(r.get("policy").filter(|p|!p.is_null())).execute(&mut **tx).await?;
     Ok(jid)
 }
 

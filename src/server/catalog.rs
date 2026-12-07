@@ -24,6 +24,14 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
             let from=if op=="mission.fork"{Some(mission(app,a,field(d,"mission")?,false).await?)}else{None};
             let topic=if let Some(mid)=&from {mid.rsplit_once('-').unwrap().0}else{field(d,"topic")?};
             let title=field(d,"title")?;
+            let kind = d["kind"].as_str().unwrap_or("mission");
+            let private = kind == "bot" || d["private"].as_bool().unwrap_or(kind == "workspace");
+            let agent: Option<String> = match kind {
+                "mission" => None,
+                "workspace" | "bot" => Some(sqlx::query_scalar("SELECT id FROM agents WHERE (id=$1 OR name=$1) AND can_introduce($2,id)")
+                    .bind(field(d,"agent")?).bind(&a.uid).fetch_optional(db).await?.ok_or_else(||anyhow::anyhow!("Unknown or inaccessible agent"))?),
+                _ => bail!("Choose mission, workspace or bot"),
+            };
             let repos=d["repos"].as_array();
             if d.get("repos").is_some() && repos.is_none(){bail!("Expected a repository list");}
             if from.is_some() && repos.is_some(){bail!("Take over forked repositories in the new mission");}
@@ -35,11 +43,15 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
             let mut tx=db.begin().await?;
             let n:i32=sqlx::query_scalar("UPDATE topics SET seq=seq+1 WHERE slug=$1 RETURNING seq").bind(topic).fetch_optional(&mut *tx).await?.ok_or_else(||anyhow::anyhow!("Unknown topic"))?;
             let mid=format!("{topic}-{n}");
-            sqlx::query("INSERT INTO missions(id,topic,title,description) VALUES($1,$2,$3,$4)").bind(&mid).bind(topic).bind(title).bind(opt(d,"description")).execute(&mut *tx).await?;
+            sqlx::query("INSERT INTO missions(id,topic,title,description,creator,kind,private,agent) VALUES($1,$2,$3,$4,$5,$6,$7,$8)").bind(&mid).bind(topic).bind(title).bind(opt(d,"description")).bind(&a.uid).bind(kind).bind(private).bind(&agent).execute(&mut *tx).await?;
             sqlx::query("INSERT INTO members VALUES($1,$2)").bind(&mid).bind(&a.uid).execute(&mut *tx).await?;
             let tid=id("th");
-            sqlx::query("INSERT INTO threads(id,mission,title,kind) VALUES($1,$2,'Main','main')").bind(&tid).bind(&mid).execute(&mut *tx).await?;
+            sqlx::query("INSERT INTO threads(id,mission,title,kind,creator,auto_title) VALUES($1,$2,'Main','main',$3,$4)").bind(&tid).bind(&mid).bind(&a.uid).bind(kind=="workspace").execute(&mut *tx).await?;
             sqlx::query("INSERT INTO participants VALUES($1,$2)").bind(&tid).bind(&a.uid).execute(&mut *tx).await?;
+            if let Some(agent)=agent {
+                sqlx::query("INSERT INTO members VALUES($1,$2)").bind(&mid).bind(&agent).execute(&mut *tx).await?;
+                sqlx::query("INSERT INTO participants VALUES($1,$2)").bind(&tid).bind(&agent).execute(&mut *tx).await?;
+            }
             if let Some(parent)=&from{
                 sqlx::query("INSERT INTO repos(mission,name,remote,upstream,branch,status) SELECT $1,name,remote,upstream,CASE WHEN NOT read_only THEN $2 END,CASE WHEN read_only THEN '{}'::jsonb ELSE jsonb_build_object('fork_from',branch) END FROM repos WHERE mission=$3").bind(&mid).bind(&mid).bind(parent).execute(&mut *tx).await?;
             }
@@ -51,18 +63,29 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
         "mission.list"=>{
             let all=rows(db,"SELECT to_jsonb(m) FROM missions m WHERE ($1='' OR topic=$1) AND ($2='' OR status=$2) AND (can_read($3,id) OR $4!='') ORDER BY created DESC",&[opt(d,"topic"),opt(d,"status"),&a.uid,a.run.as_deref().unwrap_or("")]).await?;
             let mut out=vec![];
-            for item in all.as_array().unwrap(){if a.run.is_none() || mission(app,a,field(item,"id")?,false).await.is_ok(){out.push(item);}}
+            for item in all.as_array().unwrap(){let mid=field(item,"id")?; if a.scope.as_ref().is_none_or(|s|s.allows("mission.list",mid,mid)) && mission(app,a,mid,false).await.is_ok(){out.push(item);}}
             Ok(json!(out))
         }
         "mission.show"|"mission.update"=>{
             let mid=mission(app,a,field(d,"mission")?,op!="mission.show").await?;
             if op!="mission.show"{personal(a)?;}
-            if op=="mission.update" {sqlx::query("UPDATE missions SET title=COALESCE($2,title),description=COALESCE($3,description),status=COALESCE($4,status) WHERE id=$1").bind(&mid).bind(d["title"].as_str()).bind(d["description"].as_str()).bind(d["status"].as_str()).execute(db).await?;}
+            if op=="mission.update" {
+                let mut tx=db.begin().await?;
+                sqlx::query("SELECT id FROM missions WHERE id=$1 FOR UPDATE").bind(&mid).execute(&mut *tx).await?;
+                if let Some(private)=d["private"].as_bool() {
+                    let changed=sqlx::query("UPDATE missions SET private=$3 WHERE id=$1 AND creator=$2 AND kind!='bot' AND (NOT $3 OR NOT EXISTS(SELECT 1 FROM members WHERE mission=$1 AND principal<>$2 AND principal NOT IN (SELECT id FROM agents)) AND NOT EXISTS(SELECT 1 FROM threads WHERE mission=$1 AND creator<>$2))")
+                        .bind(&mid).bind(&a.uid).bind(private).execute(&mut *tx).await?;
+                    if changed.rows_affected()!=1 { bail!("Only the known creator can change privacy. Remove other members before making a mission private"); }
+                }
+                sqlx::query("UPDATE missions SET title=COALESCE($2,title),description=COALESCE($3,description),status=COALESCE($4,status) WHERE id=$1").bind(&mid).bind(d["title"].as_str()).bind(d["description"].as_str()).bind(d["status"].as_str()).execute(&mut *tx).await?;
+                tx.commit().await?;
+                let _=app.events.send(mid.clone());
+            }
             let mut m=one(db,"SELECT to_jsonb(m) FROM missions m WHERE id=$1",&[&mid]).await?;
             m["repos"]=rows(db,"SELECT to_jsonb(r) FROM repo_details r WHERE mission=$1 AND NOT read_only ORDER BY name",&[&mid]).await?;
             m["read_only_repos"]=rows(db,"SELECT to_jsonb(r) FROM repo_details r WHERE mission=$1 AND read_only ORDER BY remote",&[&mid]).await?;
             m["git_requests"]=routing::pending(app,&mid).await?;
-            m["threads"]=rows(db,"SELECT to_jsonb(t) FROM threads t WHERE mission=$1 ORDER BY (kind='main') DESC,created DESC",&[&mid]).await?;
+            m["threads"]=rows(db,"SELECT to_jsonb(t)-'seed' FROM threads t WHERE mission=$1 AND NOT ephemeral AND NOT archived AND (kind!='working' OR EXISTS(SELECT 1 FROM missions m WHERE m.id=$1 AND m.kind='mission')) ORDER BY (kind='main') DESC,created DESC",&[&mid]).await?;
             Ok(m)
         }
         "people.list"=>rows(db,"SELECT jsonb_build_object('id',id,'name',name,'kind',kind,'owner',owner,'admin',admin) FROM people ORDER BY name",&[]).await,
@@ -85,7 +108,7 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
         "agent.update" => {
             personal(a)?;
             let aid: String = sqlx::query_scalar(
-                "UPDATE agents SET instructions=coalesce($2,instructions),model=coalesce($3,model),effort=coalesce($4,effort)
+                "UPDATE agents SET revision=revision+CASE WHEN $2::text IS NULL THEN 0 ELSE 1 END,instructions=coalesce($2,instructions),model=coalesce($3,model),effort=coalesce($4,effort)
                  WHERE (id=$1 OR name=$1) AND (creator=$5 OR $6) RETURNING id",
             )
             .bind(field(d, "agent")?)
@@ -112,7 +135,10 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
                     if private.is_none(){bail!("Access denied");}
                     if private==Some(true) && d["confirm"]!=true{bail!("Confirm that mission members can use this private agent and any secrets the agent has");}
                 }
-                execute(db,"INSERT INTO members VALUES($1,$2) ON CONFLICT DO NOTHING",&[&mid,pid]).await?;
+                let mut tx=db.begin().await?;
+                share_for_invite(&mut tx,a,&mid,pid,d).await?;
+                sqlx::query("INSERT INTO members VALUES($1,$2) ON CONFLICT DO NOTHING").bind(&mid).bind(pid).execute(&mut *tx).await?;
+                tx.commit().await?;
             }
             Ok(json!({"id":pid}))
         }
@@ -138,7 +164,8 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
         }
         "token.create"=>{
             if a.run.is_some() || a.routine.is_some(){bail!("Access denied");}
-            let token=secret();execute(db,"INSERT INTO tokens(digest,person,label) VALUES($1,$2,$3)",&[&digest(&token),&a.uid,field(d,"name")?]).await?;Ok(json!({"token":token}))
+            let policy=policy::pat(app,a,d).await?;
+            let token=secret();sqlx::query("INSERT INTO tokens(digest,person,label,policy) VALUES($1,$2,$3,$4)").bind(digest(&token)).bind(&a.uid).bind(field(d,"name")?).bind(policy).execute(db).await?;Ok(json!({"token":token}))
         }
         "token.list"|"token.revoke"=>{
             if a.run.is_some() || a.routine.is_some(){bail!("Access denied");}
@@ -234,6 +261,7 @@ async fn change_membership(app: &App, a: &Actor, op: &str, d: &Value) -> Result<
         .bind(&mid).bind(person).fetch_all(&mut *tx).await?;
     match op {
         "member.remove" => {
+            if sqlx::query_scalar::<_, bool>("SELECT coalesce(agent=$2,false) OR (private AND creator=$2) FROM missions WHERE id=$1").bind(&mid).bind(&person).fetch_one(&mut *tx).await? { bail!("This participant is fixed"); }
             sqlx::query("DELETE FROM members WHERE mission=$1 AND principal=$2")
                 .bind(&mid)
                 .bind(person)
@@ -276,4 +304,41 @@ async fn change_membership(app: &App, a: &Actor, op: &str, d: &Value) -> Result<
     let retained:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('name',p.name,'id',p.id) FROM group_members gm JOIN people p ON p.id=gm.person WHERE gm.group_id=$1 AND can_read(p.id,$2) ORDER BY p.name").bind(person).bind(&mid).fetch_all(&mut *tx).await?;
     tx.commit().await?;
     Ok(json!({"id":person,"remaining":remaining,"retained":retained,"affected":affected}))
+}
+
+pub async fn share_for_invite(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    a: &Actor,
+    mid: &str,
+    principal: &str,
+    d: &Value,
+) -> Result<()> {
+    let row = sqlx::query("SELECT kind,private,creator,agent FROM missions WHERE id=$1 FOR UPDATE")
+        .bind(mid)
+        .fetch_one(&mut **tx)
+        .await?;
+    let fixed: Option<String> = row.get("agent");
+    if principal.starts_with("a_") {
+        if fixed.is_some_and(|agent| agent != principal) {
+            bail!("This conversation already has its agent");
+        }
+    } else if row.get::<bool, _>("private")
+        && Some(principal) != row.get::<Option<&str>, _>("creator")
+    {
+        if row.get::<&str, _>("kind") == "bot" {
+            bail!("A bot chat has one human");
+        }
+        if d["share"] != true
+            || Some(a.uid.as_str()) != row.get::<Option<&str>, _>("creator")
+            || a.run.is_some()
+            || a.job.is_some()
+        {
+            bail!("Make this conversation non-private before inviting others");
+        }
+        sqlx::query("UPDATE missions SET private=false WHERE id=$1")
+            .bind(mid)
+            .execute(&mut **tx)
+            .await?;
+    }
+    Ok(())
 }

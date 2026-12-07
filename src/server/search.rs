@@ -28,34 +28,25 @@ pub async fn index(app: &App) -> Result<()> {
 pub async fn query(app: &App, a: &Actor, d: &Value) -> Result<Value> {
     let term = field(d, "query")?;
     let filter = opt(d, "mission").trim_start_matches('#');
-    let allowed: Vec<String> = sqlx::query_scalar(
-        "SELECT id FROM missions WHERE ($2='' OR id=$2) AND (can_read($1,id) OR $3!='')",
-    )
-    .bind(&a.uid)
-    .bind(filter)
-    .bind(a.run.as_deref().unwrap_or(""))
-    .fetch_all(&app.db)
-    .await?;
-    let mut scope = vec![];
-    for mid in allowed {
-        if a.run.is_none() || mission(app, a, &mid, false).await.is_ok() {
-            scope.push(mid);
-        }
-    }
-    let extra: Vec<String> = if let Some(rid) = &a.run {
-        sqlx::query_scalar("SELECT jsonb_object_keys(grants) FROM runs WHERE id=$1")
-            .bind(rid)
-            .fetch_all(&app.db)
-            .await?
-    } else {
-        vec![]
+    let thread_filter = match d["thread"].as_str() {
+        Some(t) => policy::canonical(app, t).await?.0,
+        None => String::new(),
     };
-    let query = "SELECT m.id,ts_rank_cd(to_tsvector('english',m.body),websearch_to_tsquery('english',$1)) AS rank FROM messages m JOIN threads t ON t.id=m.thread JOIN missions x ON x.id=t.mission WHERE NOT m.silent AND (t.mission=ANY($2) OR t.id=ANY($3)) AND ($4='' OR t.mission=$4) AND (to_tsvector('english',m.body||' '||x.title||' '||t.title) @@ websearch_to_tsquery('english',$1) OR strpos(lower(m.body),lower($1))>0) ORDER BY rank DESC,m.id DESC LIMIT 200";
+    let candidates:Vec<(String,String)>=sqlx::query_as("SELECT t.id,t.mission FROM threads t WHERE can_read($1,t.mission) AND ($2='' OR t.mission=$2) AND ($3='' OR t.id=$3) AND (NOT t.ephemeral OR t.id=$3) AND ($4='' OR EXISTS(SELECT 1 FROM runs r WHERE r.id=$4 AND (NOT EXISTS(SELECT 1 FROM unnest(r.readers) u WHERE NOT can_read(u,t.mission)) OR r.grants ? t.id OR r.grants ? t.mission)))")
+        .bind(&a.uid).bind(filter).bind(&thread_filter).bind(a.run.as_deref().unwrap_or("")).fetch_all(&app.db).await?;
+    let threads: Vec<String> = candidates
+        .into_iter()
+        .filter(|(tid, mid)| {
+            a.scope
+                .as_ref()
+                .is_none_or(|s| s.allows("search", tid, mid) && s.allows("read", tid, mid))
+        })
+        .map(|(tid, _)| tid)
+        .collect();
+    let query = "SELECT m.id,ts_rank_cd(to_tsvector('english',m.body),websearch_to_tsquery('english',$1)) AS rank FROM messages m JOIN threads t ON t.id=m.thread JOIN missions x ON x.id=t.mission WHERE NOT m.silent AND t.id=ANY($2) AND (to_tsvector('english',m.body||' '||x.title||' '||t.title) @@ websearch_to_tsquery('english',$1) OR strpos(lower(m.body),lower($1))>0) ORDER BY rank DESC,m.id DESC LIMIT 200";
     let lexical = sqlx::query(query)
         .bind(term)
-        .bind(&scope)
-        .bind(&extra)
-        .bind(filter)
+        .bind(&threads)
         .fetch_all(&app.db)
         .await?;
     let mut scores = HashMap::<i64, f64>::new();
@@ -64,7 +55,7 @@ pub async fn query(app: &App, a: &Actor, d: &Value) -> Result<Value> {
     }
     if let Some(model) = &app.model {
         let v = model.encode_single(term);
-        let hits=sqlx::query("SELECT m.id,m.embedding FROM messages m JOIN threads t ON t.id=m.thread WHERE NOT m.silent AND (t.mission=ANY($1) OR t.id=ANY($2)) AND ($3='' OR t.mission=$3) AND m.embedding IS NOT NULL").bind(&scope).bind(&extra).bind(filter).fetch_all(&app.db).await?;
+        let hits=sqlx::query("SELECT m.id,m.embedding FROM messages m JOIN threads t ON t.id=m.thread WHERE NOT m.silent AND t.id=ANY($1) AND m.embedding IS NOT NULL").bind(&threads).fetch_all(&app.db).await?;
         let mut similarity = hits
             .iter()
             .map(|row| {

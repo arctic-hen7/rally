@@ -216,7 +216,7 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
             bundle(app,&mid,"").await
         }
         "skill.create"|"skill.import"=>{
-            personal(a)?;let name=slug(field(d,"name")?)?;if name=="rally"{bail!("The rally skill is built in");}
+            personal(a)?;let name=slug(field(d,"name")?)?;if matches!(name,"rally"|"rally-bot"){bail!("The rally skill is built in");}
             let sid=id("sk");
             let (upstream,cid)=if op=="skill.import"{
                 let url=field(d,"remote")?;
@@ -254,7 +254,7 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
             personal(a)?;
             let name=d["name"].as_str().map(slug).transpose()?;
             if d.get("description").is_some(){field(d,"description")?;}
-            if name==Some("rally"){bail!("The rally skill is built in");}
+            if matches!(name,Some("rally"|"rally-bot")){bail!("The rally skill is built in");}
             let result=sqlx::query("UPDATE skills SET body=$2,name=COALESCE($5,name),description=COALESCE($6,description) WHERE (id=$1 OR name=$1) AND remote IS NULL AND (creator=$3 OR $4)").bind(field(d,"skill")?).bind(field(d,"body")?).bind(&a.uid).bind(a.owner || a.admin).bind(name).bind(d["description"].as_str()).execute(&app.db).await?;
             if result.rows_affected()==0{bail!("Edit imported skills in Git, or check ownership");}
             Ok(json!({"ok":true}))
@@ -291,6 +291,14 @@ pub async fn bundle(app: &App, mid: &str, agent: &str) -> Result<Value> {
         }
         files["SKILL.md"]=json!({"data":STANDARD.encode(body),"executable":false});
         result[name]=files;
+    }
+    if !agent.is_empty()
+        && sqlx::query_scalar::<_, bool>("SELECT kind='bot' FROM missions WHERE id=$1")
+            .bind(mid)
+            .fetch_one(&app.db)
+            .await?
+    {
+        result["rally-bot"] = json!({"SKILL.md":{"data":STANDARD.encode(include_str!("../../runtime/skills/rally-bot/SKILL.md")),"executable":false}});
     }
     Ok(result)
 }

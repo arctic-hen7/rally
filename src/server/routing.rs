@@ -361,7 +361,7 @@ pub async fn request(app: &App, mid: &str, remote: &str) -> Result<()> {
     .execute(&mut *tx)
     .await?;
     if inserted.rows_affected() > 0 {
-        sqlx::query("INSERT INTO notifications(person,thread,reason,summary) SELECT p.id,t.id,'git-access',$2 FROM people p JOIN threads t ON t.mission=$1 AND t.kind='main' WHERE p.kind='user' AND can_read(p.id,$1) AND NOT EXISTS(SELECT 1 FROM subscriptions s WHERE s.thread=t.id AND s.person=p.id AND s.mode='muted')")
+        sqlx::query("INSERT INTO notifications(person,thread,reason,summary) SELECT p.id,t.id,'git-access',$2 FROM people p JOIN threads t ON t.mission=$1 AND t.kind='main' WHERE p.kind='user' AND can_read(p.id,$1) AND (can_chat(p.id,t.id) OR EXISTS(SELECT 1 FROM subscriptions WHERE thread=t.id AND person=p.id AND mode='all')) AND NOT EXISTS(SELECT 1 FROM subscriptions s WHERE s.thread=t.id AND s.person=p.id AND s.mode='muted')")
             .bind(mid).bind(format!("Git read access requested for {remote}")).execute(&mut *tx).await?;
     }
     tx.commit().await?;

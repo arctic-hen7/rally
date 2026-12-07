@@ -91,10 +91,35 @@ CREATE TABLE IF NOT EXISTS jobs (
 CREATE TABLE IF NOT EXISTS oidc_flows (
     state text PRIMARY KEY, nonce text NOT NULL, verifier text NOT NULL, expires timestamptz NOT NULL, cli boolean NOT NULL DEFAULT false
 );
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='missions' AND column_name='creator') THEN
+        ALTER TABLE missions ADD COLUMN creator text REFERENCES people;
+        UPDATE missions m SET creator=one.person FROM (
+            SELECT mission,min(person) AS person FROM (
+                SELECT mission,p.id AS person FROM members JOIN people p ON p.id=principal WHERE p.kind='user'
+                UNION SELECT mission,p.id FROM members JOIN group_members g ON g.group_id=principal JOIN people p ON p.id=g.person WHERE p.kind='user'
+            ) humans GROUP BY mission HAVING count(*)=1
+        ) one WHERE one.mission=m.id;
+    END IF;
+END $$;
+ALTER TABLE missions ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'mission' CHECK(kind IN ('mission','workspace','bot')),
+    ADD COLUMN IF NOT EXISTS private boolean NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS agent text REFERENCES agents;
+CREATE UNIQUE INDEX IF NOT EXISTS canonical_bot ON missions(creator,agent) WHERE kind='bot';
+ALTER TABLE threads ADD COLUMN IF NOT EXISTS creator text REFERENCES people,
+    ADD COLUMN IF NOT EXISTS ephemeral boolean NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS archived boolean NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS auto_title boolean NOT NULL DEFAULT false;
 CREATE OR REPLACE FUNCTION can_read(uid text, mid text) RETURNS boolean LANGUAGE sql STABLE AS $$
-    SELECT EXISTS(SELECT 1 FROM people WHERE id=uid AND (owner OR admin))
-    OR EXISTS(SELECT 1 FROM members WHERE mission=mid AND (principal=uid OR principal IN
-        (SELECT group_id FROM group_members WHERE person=uid)))
+    SELECT EXISTS(SELECT 1 FROM missions m WHERE m.id=mid AND (m.creator=uid OR (NOT m.private AND (
+        EXISTS(SELECT 1 FROM people WHERE id=uid AND (owner OR admin))
+        OR EXISTS(SELECT 1 FROM members WHERE mission=mid AND (principal=uid OR principal IN
+            (SELECT group_id FROM group_members WHERE person=uid)))))))
+$$;
+CREATE OR REPLACE FUNCTION can_chat(uid text, tid text) RETURNS boolean LANGUAGE sql STABLE AS $$
+    SELECT EXISTS(SELECT 1 FROM threads t JOIN missions m ON m.id=t.mission WHERE t.id=tid AND can_read(uid,m.id)
+        AND (m.kind='mission' OR t.creator=uid))
 $$;
 CREATE TABLE IF NOT EXISTS push_deliveries (notification bigint REFERENCES notifications, endpoint text NOT NULL, PRIMARY KEY(notification,endpoint));
 ALTER TABLE skills ADD COLUMN IF NOT EXISTS files jsonb NOT NULL DEFAULT '{}';
@@ -204,3 +229,46 @@ CREATE OR REPLACE FUNCTION git_route_covers(repo_identity text) RETURNS boolean 
             OR (scope='prefix' AND starts_with(repo_identity,rtrim(upstream,'/')||'/'))
     )
 $$;
+
+CREATE TABLE IF NOT EXISTS agent_bindings (
+    mission text REFERENCES missions, agent text REFERENCES agents, model text NOT NULL, effort text NOT NULL,
+    PRIMARY KEY(mission,agent)
+);
+CREATE OR REPLACE FUNCTION bind_mission_agent() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE m missions;
+BEGIN
+    SELECT * INTO m FROM missions WHERE id=NEW.mission FOR UPDATE;
+    IF EXISTS (SELECT 1 FROM agents WHERE id=NEW.principal) THEN
+        IF m.agent IS NOT NULL AND m.agent<>NEW.principal THEN RAISE EXCEPTION 'This workspace already has its agent'; END IF;
+        INSERT INTO agent_bindings SELECT NEW.mission,id,model,effort FROM agents WHERE id=NEW.principal ON CONFLICT DO NOTHING;
+    ELSIF m.private AND NEW.principal IS DISTINCT FROM m.creator THEN RAISE EXCEPTION 'Make the mission non-private first';
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER bind_mission_agent BEFORE INSERT ON members FOR EACH ROW EXECUTE FUNCTION bind_mission_agent();
+INSERT INTO agent_bindings SELECT mission,id,model,effort FROM members JOIN agents ON id=principal ON CONFLICT DO NOTHING;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS model text, ADD COLUMN IF NOT EXISTS effort text,
+    ADD COLUMN IF NOT EXISTS through_id bigint NOT NULL DEFAULT 0;
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS revision integer NOT NULL DEFAULT 1;
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS root_event bigint REFERENCES messages, ADD COLUMN IF NOT EXISTS started timestamptz;
+ALTER TABLE model_settings ADD COLUMN IF NOT EXISTS loop_budget integer NOT NULL DEFAULT 12 CHECK(loop_budget>0);
+CREATE TABLE IF NOT EXISTS dispatch_roots (message bigint PRIMARY KEY REFERENCES messages, remaining integer NOT NULL);
+CREATE TABLE IF NOT EXISTS held_dispatches (message bigint REFERENCES messages, agent text REFERENCES agents, PRIMARY KEY(message,agent));
+CREATE TABLE IF NOT EXISTS access_grants (
+    id text PRIMARY KEY, origin text NOT NULL, target text NOT NULL, actions text[] NOT NULL,
+    role text, issuer text NOT NULL REFERENCES people, delegable boolean NOT NULL DEFAULT false
+);
+CREATE INDEX IF NOT EXISTS grants_origin ON access_grants(origin);
+CREATE TABLE IF NOT EXISTS access_requests (
+    id text PRIMARY KEY, run text REFERENCES runs, target text NOT NULL, actions text[] NOT NULL, role text,
+    reason text NOT NULL, decision text, created timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE routines ADD COLUMN IF NOT EXISTS origin text REFERENCES threads;
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS origin text REFERENCES threads;
+ALTER TABLE tokens ADD COLUMN IF NOT EXISTS policy jsonb;
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS ceiling jsonb;
+ALTER TABLE routines ADD COLUMN IF NOT EXISTS policy jsonb;
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS policy jsonb;
+ALTER TABLE threads ADD COLUMN IF NOT EXISTS seed text;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS fork_path text;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS rollout text;

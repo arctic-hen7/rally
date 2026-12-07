@@ -138,9 +138,10 @@ pub async fn supervise(app: App) -> Result<()> {
         tokio::select! {
             _=stop.changed()=>break,
             _=interval.tick()=>{
+                sqlx::query("WITH ready AS (SELECT DISTINCT ON (session) id,session FROM runs w WHERE status='waiting' AND NOT EXISTS(SELECT 1 FROM runs active WHERE active.session=w.session AND active.status IN ('queued','working','interrupted','stopping','continuing')) ORDER BY session,created,id) UPDATE runs r SET status='queued',instructions=a.instructions FROM ready JOIN sessions s ON s.id=ready.session JOIN agents a ON a.id=s.agent WHERE r.id=ready.id").execute(&app.db).await?;
                 while tasks.len()<parallel{
                     let token=secret();
-                    let row=sqlx::query("WITH picked AS (SELECT id,status FROM runs WHERE status IN ('queued','interrupted') ORDER BY created LIMIT 1 FOR UPDATE SKIP LOCKED) UPDATE runs r SET status='working',token_digest=$1,updated=now() FROM picked p WHERE r.id=p.id RETURNING r.id,p.status").bind(digest(&token)).fetch_optional(&app.db).await?;
+                    let row=sqlx::query("WITH picked AS (SELECT id,status FROM runs WHERE status IN ('queued','interrupted') ORDER BY created LIMIT 1 FOR UPDATE SKIP LOCKED) UPDATE runs r SET status='working',instructions=(SELECT a.instructions FROM agents a JOIN sessions s ON s.agent=a.id WHERE s.id=r.session),token_digest=$1,started=coalesce(started,now()),updated=now() FROM picked p WHERE r.id=p.id RETURNING r.id,p.status").bind(digest(&token)).fetch_optional(&app.db).await?;
                     let Some(row)=row else{break};
                     let app=app.clone();let rid:String=row.get("id");let resume=row.get::<String,_>("status")=="interrupted";
                     tasks.spawn(async move{
@@ -159,7 +160,7 @@ pub async fn supervise(app: App) -> Result<()> {
 }
 
 async fn drive(app: &App, rid: &str, token: &str, resuming: bool) -> Result<()> {
-    let r=one(&app.db,"SELECT to_jsonb(r)||jsonb_build_object('native',s.native,'thread',s.thread,'agent',s.agent,'mission',t.mission) FROM runs r JOIN sessions s ON s.id=r.session JOIN threads t ON t.id=s.thread WHERE r.id=$1",&[rid]).await?;
+    let r=one(&app.db,"SELECT to_jsonb(r)||jsonb_build_object('native',s.native,'thread',s.thread,'agent',s.agent,'mission',t.mission,'seed',t.seed,'through',s.through_id,'fork_path',s.fork_path,'surface',m.kind) FROM runs r JOIN sessions s ON s.id=r.session JOIN threads t ON t.id=s.thread JOIN missions m ON m.id=t.mission WHERE r.id=$1",&[rid]).await?;
     let mid = field(&r, "mission")?;
     let root = git::workspace(app, mid);
     tokio::fs::create_dir_all(&root).await?;
@@ -364,11 +365,12 @@ async fn conversation(
         "/rally/context".into()
     };
     let instructions = format!(
-        "{}\nYou are working in Rally mission #{mid}. Workspace skills, including the Rally CLI guide, are in {files}/skills. Read the relevant SKILL.md. Use rally search and rally read for context. Return your final answer to the parent conversation.",
+        "{}\nYou are working in Rally mission #{mid}. Workspace skills, including the Rally CLI guide, are in {files}/skills. Read the relevant SKILL.md. Use the Rally skill for your available context and access requests. Return your final answer to the parent conversation.",
         opt(r, "instructions")
     );
     let native = r["native"].as_str();
     let native_id;
+    let mut forked = false;
     if acp {
         let init=w.call("initialize",json!({"protocolVersion":1,"clientCapabilities":{"elicitation":{"form":{}}},"clientInfo":{"name":"rally","version":env!("CARGO_PKG_VERSION")}})).await?;
         let params = json!({"cwd":cwd,"mcpServers":[],"systemPrompt":{"mode":"append","content":[{"type":"text","text":instructions}]}});
@@ -412,11 +414,53 @@ async fn conversation(
         let mut params = json!({"cwd":cwd,"model":model,"developerInstructions":instructions,"approvalPolicy":"never","sandbox":sandbox});
         let method = if let Some(native) = native {
             params["threadId"] = json!(native);
+            params["excludeTurns"] = json!(!resuming);
             "thread/resume"
         } else {
             "thread/start"
         };
-        let start = w.call(method, params).await?;
+        let start = if native.is_none()
+            && let Some(snapshot) = r["fork_path"].as_str()
+        {
+            let home = if engine::local() {
+                app.root.join("sessions").join(session)
+            } else {
+                PathBuf::from("/session")
+            };
+            let mut fork = params.clone();
+            fork["threadId"] = json!("");
+            fork["path"] = json!(home.join(snapshot));
+            fork["excludeTurns"] = json!(true);
+            match w.call("thread/fork", fork).await {
+                Ok(reply) => {
+                    forked = true;
+                    reply
+                }
+                Err(e) => {
+                    eprintln!("Native session fork unavailable: {e}");
+                    w.call(method, params).await?
+                }
+            }
+        } else {
+            w.call(method, params).await?
+        };
+        if let Some(path) = start["thread"]["path"].as_str() {
+            let home = if engine::local() {
+                app.root.join("sessions").join(session)
+            } else {
+                PathBuf::from("/session")
+            };
+            if let Ok(relative) = Path::new(path).strip_prefix(home)
+                && relative.starts_with("sessions")
+            {
+                execute(
+                    &app.db,
+                    "UPDATE sessions SET rollout=$2 WHERE id=$1",
+                    &[session, &relative.to_string_lossy()],
+                )
+                .await?;
+            }
+        }
         native_id = field(&start["thread"], "id")?.to_string();
         if resuming
             && let Some(old) = start["thread"]["turns"].as_array().and_then(|ts| {
@@ -446,8 +490,12 @@ async fn conversation(
         .bind(trigger)
         .fetch_one(&app.db)
         .await?;
-    let unseen=sqlx::query("SELECT m.id,m.author,m.body FROM messages m JOIN sessions s ON s.thread=m.thread WHERE s.id=$1 AND NOT m.silent AND m.id<$2 AND NOT(m.id=ANY(s.delivered)) ORDER BY m.id").bind(session).bind(trigger).fetch_all(&app.db).await?;
-    let mut history = String::new();
+    let unseen=sqlx::query("SELECT m.id,m.author,m.body FROM messages m JOIN sessions s ON s.thread=m.thread WHERE s.id=$1 AND NOT m.silent AND m.source!='event' AND m.id>s.through_id AND m.id<$2 AND NOT(m.id=ANY(s.delivered)) ORDER BY m.id").bind(session).bind(trigger).fetch_all(&app.db).await?;
+    let mut history = if r["through"] == 0 && !forked {
+        opt(r, "seed").to_string()
+    } else {
+        String::new()
+    };
     let mut delivered = vec![trigger];
     for m in unseen {
         history += &format!(
@@ -462,7 +510,7 @@ async fn conversation(
         history = format!("Read preceding thread history from {files}/history.md.");
     }
     let was_delivered: bool =
-        sqlx::query_scalar("SELECT $2=ANY(delivered) FROM sessions WHERE id=$1")
+        sqlx::query_scalar("SELECT $2<=through_id OR $2=ANY(delivered) FROM sessions WHERE id=$1")
             .bind(session)
             .bind(trigger)
             .fetch_one(&app.db)
@@ -497,8 +545,8 @@ async fn conversation(
         turn = field(&result["turn"], "id")?.to_string();
     }
     let mut tx = app.db.begin().await?;
-    sqlx::query("UPDATE sessions SET delivered=ARRAY(SELECT DISTINCT unnest(delivered || $2::bigint[])) WHERE id=$1")
-        .bind(session).bind(delivered).execute(&mut *tx).await?;
+    sqlx::query("UPDATE sessions SET through_id=greatest(through_id,$3),delivered=ARRAY(SELECT DISTINCT n FROM unnest(delivered || $2::bigint[]) n WHERE n>greatest(through_id,$3)) WHERE id=$1")
+        .bind(session).bind(delivered).bind(trigger).execute(&mut *tx).await?;
     sqlx::query("UPDATE run_inputs SET sent=true WHERE run=$1 AND message=$2")
         .bind(rid)
         .bind(trigger)
@@ -535,6 +583,7 @@ async fn conversation(
                 match opt(&v,"method"){
                     "account/chatgptAuthTokens/refresh"=>w.refresh(&v).await?,
                     "item/agentMessage/delta"=>{partial.push_str(opt(p,"delta"));dirty=true;}
+                    "item/completed" if p["item"]["type"]=="contextCompaction"=>{chat::record_work(app,rid,"Context compacted",opt(&p["item"],"id")).await?;}
                     "item/completed" if p["item"]["type"]=="agentMessage"=>{
                         let item=&p["item"];let text=opt(item,"text");
                         if !text.is_empty(){chat::record_work(app,rid,text,opt(item,"id")).await?;final_text=text.into();partial.push('\n');dirty=true;}

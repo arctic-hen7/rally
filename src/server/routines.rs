@@ -58,8 +58,8 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
     if op == "routine.list" {
         return rows(
             &app.db,
-            "SELECT to_jsonb(r) FROM routines r WHERE owner_id=$1 ORDER BY name",
-            &[&a.uid],
+            "SELECT to_jsonb(r) FROM routines r WHERE owner_id=$1 AND ($2='' OR origin=$2) ORDER BY name",
+            &[&a.uid,a.scope.as_ref().map(|s|s.origin.as_str()).unwrap_or("")],
         )
         .await;
     }
@@ -72,13 +72,29 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
     if op == "routine.create" {
         let repos = d.get("repos").cloned().unwrap_or(json!([]));
         let repos = validate_repos(&mut tx, &a.uid, &repos).await?;
-        sqlx::query("INSERT INTO routines(id,name,owner_id,command,repos,directory) VALUES($1,$2,$3,$4,$5,$6)").bind(&rid).bind(field(d,"name")?).bind(&a.uid).bind(field(d,"command")?).bind(repos).bind(directory(d["directory"].as_str())?).execute(&mut *tx).await?;
+        let destination = d["thread"].as_str().or(a
+            .scope
+            .as_ref()
+            .and_then(|s| (!s.origin.is_empty()).then_some(s.origin.as_str())));
+        let resolved = match destination {
+            Some(tid) => Some(thread(app, a, &json!({"thread":tid}), true).await?),
+            None => None,
+        };
+        let origin = resolved.as_ref().and_then(|t| t["id"].as_str());
+        if let Some(tid) = origin {
+            policy::require(app, a, "routine.create", tid).await?;
+        }
+        let policy = policy::job_policy(app, a, origin, d).await?;
+        sqlx::query("INSERT INTO routines(id,name,owner_id,command,repos,directory,origin,policy) VALUES($1,$2,$3,$4,$5,$6,$7,$8)").bind(&rid).bind(field(d,"name")?).bind(&a.uid).bind(field(d,"command")?).bind(repos).bind(directory(d["directory"].as_str())?).bind(origin).bind(policy).execute(&mut *tx).await?;
     }
     let mut r: Value =
         sqlx::query_scalar("SELECT to_jsonb(r) FROM routines r WHERE id=$1 FOR UPDATE")
             .bind(&rid)
             .fetch_one(&mut *tx)
             .await?;
+    if a.scope.is_some() && matches!(op, "routine.trigger" | "routine.update" | "routine.enable") {
+        policy::job_policy(app, a, r["origin"].as_str(), &json!({"policy":r["policy"]})).await?;
+    }
     if op.starts_with("routine.transfer") {
         admin(a)?;
         // Serialize changes to subscriptions before counting an endpoint's subscribers
@@ -172,6 +188,14 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
                     triggers::replace(&mut tx, &rid, &a.uid, list).await?;
                 }
                 if op == "routine.update" {
+                    if d.get("policy").is_some() {
+                        let policy = policy::job_policy(app, a, r["origin"].as_str(), d).await?;
+                        sqlx::query("UPDATE routines SET policy=$2 WHERE id=$1")
+                            .bind(&rid)
+                            .bind(policy)
+                            .execute(&mut *tx)
+                            .await?;
+                    }
                     let repos = if let Some(repos) = d.get("repos") {
                         validate_repos(&mut tx, &a.uid, repos).await?
                     } else {
@@ -299,6 +323,9 @@ async fn run(app: &App, jid: &str, token: &str) -> Result<(&'static str, String)
             },
         ),
     ]);
+    if let Some(thread) = r["origin"].as_str() {
+        env.push(("RALLY_THREAD".into(), thread.into()));
+    }
     let access = connections::Lease::new(app, connections::Scope::Job(jid.into()));
     env.extend(routing::worker_env(app, &access, &r["repos"]).await?);
     let name = format!("rally-{jid}");
