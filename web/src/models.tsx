@@ -56,12 +56,13 @@ export function ModelSelect({
         <RowButton
             key={id}
             aria-pressed={id === value}
-            className="items-start! py-2 [&>span]:grid [&>span]:min-w-0 [&>span]:gap-0.5"
+            title={description}
+            className="shrink-0 items-start! py-2 [&>span]:flex [&>span]:min-w-0 [&>span]:flex-col [&>span]:gap-0.5"
             onClick={() => pick(id)}
         >
             <span>
                 <span className="truncate text-ink">{name}</span>
-                {description && <small className="line-clamp-2">{description}</small>}
+                {description && <small className="truncate">{description}</small>}
             </span>
             {id === value && <Check className="ms-auto mt-0.5 text-accent!" />}
         </RowButton>
@@ -90,7 +91,7 @@ export function ModelSelect({
                 <div
                     role="group"
                     aria-label="Models"
-                    className="grid max-h-64 gap-px overflow-y-auto overscroll-contain rounded-control border border-line bg-sidebar p-1"
+                    className="flex max-h-[min(16rem,32dvh)] flex-col gap-px overflow-y-auto overscroll-contain rounded-control border border-line bg-sidebar p-1"
                 >
                     {models.map((m) => row(m.id, m.name, m.description))}
                     {custom && row(value, value, 'Custom model')}
@@ -112,7 +113,7 @@ export function ModelSelect({
                             />
                         </div>
                     ) : (
-                        <RowButton className="text-muted" onClick={() => setTyping(true)}>
+                        <RowButton className="shrink-0 text-muted" onClick={() => setTyping(true)}>
                             <Plus />
                             Custom model…
                         </RowButton>

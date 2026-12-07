@@ -48,7 +48,7 @@ export function ModelPicker({
         <Menu
             label="Model picker"
             above
-            className="[&>.popover]:w-80"
+            className="[&>.popover]:max-h-[80dvh] [&>.popover]:w-80"
             trigger={(props) => (
                 <Button tone="quiet" title="Model picker" aria-label="Model picker" {...props}>
                     <SlidersHorizontal />
