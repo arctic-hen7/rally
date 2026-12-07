@@ -211,6 +211,25 @@ test('installed service worker displays a background agent notification', async 
                 tag: mission,
                 metadata: expect.objectContaining({ Title: 'Rally', Body: 'Your agent has a question' }),
             });
+        // A main thread's address names only its mission, so the open tab is asked what it shows
+        expect(
+            (await page.request.post(origin + '/auth/login', { data: { email, password } })).ok(),
+        ).toBeTruthy();
+        const main = (
+            await (await page.request.post(origin + '/api/thread.show', { data: { thread: mission } })).json()
+        ).thread.id;
+        await page.goto(origin + '/missions/' + mission);
+        await expect(page.locator('.timeline')).toBeVisible();
+        const push = (thread: string, body: string) =>
+            cdp.send('ServiceWorker.deliverPushMessage', {
+                origin,
+                registrationId,
+                data: JSON.stringify({ title: 'Rally', body, thread }),
+            });
+        await push(main, 'Already on screen');
+        await push('th_elsewhere', 'Somewhere else');
+        await expect.poll(() => displayed.map((d) => d.tag)).toContain('th_elsewhere');
+        expect(displayed.map((d) => d.tag)).not.toContain(main);
     } finally {
         await context.close();
     }

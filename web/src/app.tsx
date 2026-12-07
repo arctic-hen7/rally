@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { api, confirmMembershipChange } from './api';
 import type { Form } from './forms';
@@ -139,6 +139,16 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
         window.addEventListener('popstate', route);
         return () => window.removeEventListener('popstate', route);
     }, [me]);
+    // The service worker asks which thread is on screen before notifying about it
+    const viewing = useRef('');
+    viewing.current = showing && !(m.kind === 'workspace' && !tid) ? t.thread.id : '';
+    useEffect(() => {
+        const answer = (e: MessageEvent) => {
+            if (e.data?.type === 'viewing') e.ports[0]?.postMessage(viewing.current);
+        };
+        navigator.serviceWorker?.addEventListener('message', answer);
+        return () => navigator.serviceWorker?.removeEventListener('message', answer);
+    }, []);
     // Links into the app, such as references in messages, move within it instead of reloading
     useEffect(() => {
         function follow(e: MouseEvent) {
