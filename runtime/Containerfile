@@ -5,7 +5,7 @@ RUN case "$(uname -m)" in x86_64) arch=x64 ;; aarch64) arch=arm64 ;; *) exit 1 ;
  && npm pack --silent "@openai/codex@$CODEX_VERSION-linux-$arch" \
  && tar -xzf openai-codex-*.tgz \
  && mv package/vendor/*-linux-musl /opt/codex \
- && rm -rf /opt/codex/bin/codex-code-mode-host /opt/codex/codex-resources/voice
+ && rm -rf /opt/codex/codex-resources/voice
 
 FROM cgr.dev/chainguard/wolfi-base
 ENV CARGO_NET_GIT_FETCH_WITH_CLI=true POETRY_SYSTEM_GIT_CLIENT=true
