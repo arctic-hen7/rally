@@ -1,5 +1,6 @@
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { anyThreadPath, placePath } from '../route';
 
 const elements: Components = {
     a: ({ node, href, ...props }) => (
@@ -8,7 +9,7 @@ const elements: Components = {
             href={href}
             className="text-accent underline decoration-accent/40 underline-offset-2 hover:decoration-accent"
             rel="noreferrer"
-            target={href?.startsWith('#') ? undefined : '_blank'}
+            target={href?.startsWith('/') ? undefined : '_blank'}
         />
     ),
     h1: ({ children }) => <h1 className="mt-5 text-xl first:mt-0">{children}</h1>,
@@ -62,10 +63,9 @@ export function Body({ text, links = [] }: { text: string; links?: any[] }) {
                                     ? [
                                           {
                                               type: 'link',
-                                              url:
-                                                  '#' +
-                                                  (link.target.startsWith('th_') ? 'thread/' : 'mission/') +
-                                                  encodeURIComponent(link.target),
+                                              url: link.target.startsWith('th_')
+                                                  ? anyThreadPath(link.target)
+                                                  : placePath({ id: link.target }),
                                               children: [{ type: 'text', value: link.label }],
                                           },
                                       ]

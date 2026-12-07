@@ -21,7 +21,7 @@ This review follows the React routes and their API states, the PWA shell, the mi
 
 ## Order of work
 
-1. Establish the review loop in the Vite client. Keep annotations with their hash route and support the native Search dialog.
+1. Establish the review loop in the Vite client. Keep annotations with their route and support the native Search dialog.
 2. Build the shared control and surface treatments, catalogue rows, empty states and responsive shell. Carry them through Settings, mission controls and the editor.
 3. Review the high-density working states with representative data. Prioritise a queued agent question plus Git recovery, private access and secret overrides, and a routine with several triggers. Check notices, wrapping and control priority at 320px and in a split desktop pane.
 4. Refine asynchronous presentation across the workspace collections and resource detail panes. Use delayed, empty, rejected and refreshed responses to check that each state communicates what the user can do.

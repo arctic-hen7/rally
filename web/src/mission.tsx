@@ -31,6 +31,7 @@ import { Crumb, FieldError, Notice, Panel, PanelHeader, TopBar } from './compone
 import { When } from './components/time';
 import { Working } from './work';
 import { composerPlaceholder, kindOf, nounsFor, placeKey } from './place';
+import { pagePath, placePath, threadPath } from './route';
 
 const live = ['working', 'queued', 'interrupted', 'stopping', 'continuing'];
 const desktop = () => window.matchMedia('(min-width:761px)').matches;
@@ -68,7 +69,7 @@ export function Mission({
     const chat = kind !== 'mission';
     const label = nouns.conversation;
     const writable = t.thread.kind !== 'external' && (!chat || t.thread.creator === me.id);
-    const openThread = (id: string) => nav('thread/' + id);
+    const openThread = (thread: { id: string; kind?: string }) => nav(threadPath(m, thread));
     useEffect(() => {
         setBody('');
         setPicked([]);
@@ -82,7 +83,7 @@ export function Mission({
     async function fork(ephemeral: boolean) {
         const r = await act(ephemeral ? 'thread.side' : 'thread.fork', { thread: tid });
         if (!r) return;
-        if (!ephemeral) return openThread(r.id);
+        if (!ephemeral) return openThread(r);
         setSides((prev) => [...prev, { id: r.id, title: 'Side chat ' + (prev.length + 1) }]);
         setSide(r.id);
     }
@@ -284,7 +285,7 @@ export function Mission({
     const newThread = async () => {
         if (chat) {
             const result = await act('thread.create', { mission: m.id });
-            if (result) openThread(result.id);
+            if (result) openThread(result);
         } else
             edit({
                 title: 'New thread',
@@ -346,7 +347,7 @@ export function Mission({
     const title =
         kind === 'bot' ? (
             <>
-                {t.thread.kind !== 'main' && <Crumb onClick={() => nav('mission/' + m.id)}>{m.title}</Crumb>}
+                {t.thread.kind !== 'main' && <Crumb onClick={() => nav(placePath(m))}>{m.title}</Crumb>}
                 <Avatar small agent name={m.title} />
                 <h1>{t.thread.kind === 'main' ? m.title : t.thread.title}</h1>
                 {agentName && t.thread.kind === 'main' && (
@@ -367,7 +368,7 @@ export function Mission({
                                     key={x.id}
                                     onClick={() => {
                                         close();
-                                        openThread(x.id);
+                                        openThread(x);
                                     }}
                                 >
                                     {x.kind === 'main' ? <Star /> : <GitFork />}
@@ -387,13 +388,13 @@ export function Mission({
                 </>
             ) : (
                 <>
-                    <Crumb onClick={() => nav('mission/' + m.id)}>{m.title}</Crumb>
+                    <Crumb onClick={() => nav(placePath(m))}>{m.title}</Crumb>
                     <h1>{t.thread.title}</h1>
                 </>
             )
         ) : (
             <>
-                <Crumb onClick={() => nav('Missions')}>Missions</Crumb>
+                <Crumb onClick={() => nav(pagePath('Missions'))}>Missions</Crumb>
                 {m.topic && <Crumb>{all.topics.find((x: any) => x.slug === m.topic)?.name ?? m.topic}</Crumb>}
                 <code className="shrink-0 text-xs text-secondary">{placeKey(m.id)}</code>
             </>
@@ -529,7 +530,7 @@ export function Mission({
                                                     key={x.id}
                                                     onClick={() => {
                                                         close();
-                                                        openThread(x.id);
+                                                        openThread(x);
                                                     }}
                                                 >
                                                     <MessageSquare />
@@ -588,7 +589,7 @@ export function Mission({
                             </header>
                             <div className="grid gap-px">
                                 {conversations.map((x: any) => (
-                                    <RowButton key={x.id} className="py-2.5" onClick={() => openThread(x.id)}>
+                                    <RowButton key={x.id} className="py-2.5" onClick={() => openThread(x)}>
                                         {x.kind === 'external' ? <Terminal /> : <MessageSquare />}
                                         <span className="truncate text-sm text-ink">{x.title}</span>
                                         {x.creator && x.creator !== me.id && (
@@ -856,7 +857,7 @@ export function Mission({
     );
 }
 
-function ExternalSessions({ sessions, open }: { sessions: any[]; open: (id: string) => void }) {
+function ExternalSessions({ sessions, open }: { sessions: any[]; open: (thread: any) => void }) {
     const [all, setAll] = useState(false);
     return (
         <Menu
@@ -887,7 +888,7 @@ function ExternalSessions({ sessions, open }: { sessions: any[]; open: (id: stri
                             key={x.id}
                             onClick={() => {
                                 close();
-                                open(x.id);
+                                open(x);
                             }}
                         >
                             <Terminal />

@@ -45,7 +45,7 @@ test.beforeEach(async ({ page }) => {
 test('desktop mission, messaging, search and thread controls', async ({ page }, info) => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
-    await page.goto('/#mission/' + mission);
+    await page.goto('/missions/' + mission);
     await expect(page.getByRole('heading', { name: title })).toBeVisible();
     await page
         .getByRole('textbox', { name: 'Message', exact: true })
@@ -73,9 +73,33 @@ test('desktop mission, messaging, search and thread controls', async ({ page }, 
     await expect(page.locator('.thread-bar .tab.active')).toHaveAccessibleName('Release notes');
     expect(errors).toEqual([]);
 });
+test('addresses name what they show and earlier hash links still resolve', async ({ page }) => {
+    await page.goto('/#mission/' + mission);
+    await expect(page.getByRole('heading', { name: title })).toBeVisible();
+    await expect(page).toHaveURL('/missions/' + mission);
+    // There is one bot chat per agent, so give this one its own agent
+    const agent = await page.request.post('/api/agent.create', {
+        data: { name: 'addresses-' + Date.now(), model: 'gpt-6.2-sol' },
+    });
+    const bot = await page.request.post('/api/mission.create', {
+        data: { kind: 'bot', title: 'Address book', agent: (await agent.json()).id },
+    });
+    expect(bot.ok()).toBeTruthy();
+    // A bot chat reached through a generic or mistaken address settles on /bots/…
+    const { id, thread } = await bot.json();
+    await page.goto('/#thread/' + thread);
+    await expect(page.getByRole('heading', { name: 'Address book' })).toBeVisible();
+    await expect(page).toHaveURL('/bots/' + id);
+    await page.goto('/missions/' + id);
+    await expect(page).toHaveURL('/bots/' + id);
+    await page.goto('/#Agents');
+    await expect(page).toHaveURL('/agents');
+    await page.goBack();
+    await expect(page).toHaveURL('/bots/' + id);
+});
 test('mobile navigation, mission shell and PWA manifest', async ({ page }, info) => {
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto('/#mission/' + mission);
+    await page.goto('/missions/' + mission);
     await expect(page.getByRole('heading', { name: title })).toBeVisible();
     await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -91,7 +115,7 @@ test('thread menus fit the conversation on a phone and beside a details pane', a
         data: { mission, title: 'Release planning, verification, deployment and repository handover' },
     });
     expect(thread.ok()).toBeTruthy();
-    await page.goto('/#thread/' + (await thread.json()).id);
+    await page.goto('/threads/' + (await thread.json()).id);
     const conversation = page.locator('.conversation');
     for (const width of [800, 320]) {
         await page.setViewportSize({ width, height: 640 });
@@ -113,7 +137,7 @@ test('agent pane streams the run, accepts a queued answer and steers the same in
     page,
 }, info) => {
     test.skip(process.env.RALLY_TEST_HARNESS !== '1', 'Requires the deterministic hosted test adapter');
-    await page.goto('/#mission/' + mission);
+    await page.goto('/missions/' + mission);
     const message = page.locator('.conversation').getByRole('textbox', { name: 'Message', exact: true });
     await message.fill('@engineer HOLD QUESTION');
     await page.getByRole('button', { name: 'Approve', exact: true }).click();
@@ -241,7 +265,7 @@ test('sidebar thread navigation, status changes and full-height footer hover', a
         data: { thread: mission, title: 'Release planning' },
     });
     expect(rename.ok()).toBeTruthy();
-    await page.goto('/#mission/' + mission);
+    await page.goto('/missions/' + mission);
     await expect(page.getByRole('heading', { name: title })).toBeVisible();
     await expect(page.locator('.thread-bar .tab.active')).toHaveAccessibleName('Release planning');
     await expect(page.locator('.thread-bar .tab.active .default-star')).toBeVisible();
@@ -344,7 +368,7 @@ test('private skills, credential overrides and organisation model settings', asy
     await page.getByRole('checkbox').check();
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(page.locator('.pane-content')).toContainText(mission);
-    await page.goto('/#mission/' + mission);
+    await page.goto('/missions/' + mission);
     await page.getByRole('button', { name: 'Mission details', exact: true }).click();
     await page.getByRole('button', { name: 'Manage secrets' }).click();
     await expect(page.locator('.secret-row').filter({ hasText: 'DESIGN_LIBRARY' })).toContainText(
@@ -370,7 +394,7 @@ test('delegate a personal Git connection to a repository and withdraw it', async
     const origin = process.env.RALLY_TEST_GIT_ORIGIN;
     test.skip(!origin, 'Requires the disposable HTTPS forge');
     const name = 'Browser Git account';
-    await page.goto('/#Settings');
+    await page.goto('/settings');
     await page.getByRole('button', { name: 'New connection' }).click();
     await page.getByLabel('Connection name').fill(name);
     await page.getByLabel('Forge host or origin').fill(origin!);
@@ -378,7 +402,7 @@ test('delegate a personal Git connection to a repository and withdraw it', async
     await page.getByLabel('Access token').fill('alice-fixture');
     await page.getByRole('button', { name: 'Save connection' }).click();
     await expect(page.getByRole('button', { name: new RegExp(name) })).toBeVisible();
-    await page.goto('/#mission/' + mission);
+    await page.goto('/missions/' + mission);
     await page.getByRole('button', { name: 'Mission details', exact: true }).click();
     await page.getByRole('button', { name: 'Add repository' }).click();
     await page.getByLabel('Checkout directory').fill('browser');
@@ -402,7 +426,7 @@ test('private repository URL suggestions respect manual edits and requests can b
 }) => {
     test.skip(!process.env.RALLY_TEST_GIT_ORIGIN || !process.env.RALLY_TEST_HARNESS);
     const origin = process.env.RALLY_TEST_GIT_ORIGIN!;
-    await page.goto('/#Settings');
+    await page.goto('/settings');
     await page.getByRole('button', { name: 'Add URL', exact: true }).click();
     const source = page.getByLabel('Source Git URL');
     const destination = page.getByLabel('Hosted destination URL');
@@ -435,7 +459,7 @@ test('private repository URL suggestions respect manual edits and requests can b
         },
     });
     expect(posted.ok()).toBeTruthy();
-    await page.goto('/#mission/' + mission);
+    await page.goto('/missions/' + mission);
     await expect(page.getByText('Git read access requested for', { exact: false })).toBeVisible();
     await page.getByLabel('About this repository request').click();
     await expect(
@@ -457,7 +481,7 @@ test('warns before saving an HTTP destination and selects credentials for its ho
     page,
 }) => {
     const internal = 'http://internal-forge:3000';
-    await page.goto('/#Settings');
+    await page.goto('/settings');
     await page.getByRole('button', { name: 'Add URL', exact: true }).click();
     const source = page.getByLabel('Source Git URL');
     const destination = page.getByLabel('Hosted destination URL');
@@ -480,7 +504,7 @@ test('warns before saving an HTTP destination and selects credentials for its ho
     await page.getByLabel('Access token').fill('fixture-token');
     await page.getByRole('button', { name: 'Save connection' }).click();
     await expect(page.getByRole('button', { name: /Internal HTTP/ })).toBeVisible();
-    await page.goto('/#mission/' + mission);
+    await page.goto('/missions/' + mission);
     await page.getByRole('button', { name: 'Mission details', exact: true }).click();
     await page.getByRole('button', { name: 'Add repository' }).click();
     await page.getByLabel('Git remote').fill('git@external.example:org/project.git');
@@ -505,7 +529,7 @@ test.describe('Mobile workspace chat', () => {
         });
         expect(result.ok()).toBeTruthy();
         const workspace = await result.json();
-        await page.goto('/#mission/' + workspace.id);
+        await page.goto('/workspaces/' + workspace.id);
         await page.getByRole('button', { name: 'New chat', exact: true }).click();
         const message = page.getByRole('textbox', { name: 'Message', exact: true });
         const picker = page.getByRole('button', { name: 'Model picker' });
@@ -557,7 +581,7 @@ test('an addressed agent is preselected and mixed busy and idle agents can be qu
     await expect
         .poll(async () => (await call('read', { thread })).runs.find((r: any) => r.agent === peer.id)?.status)
         .toBe('done');
-    await page.goto('/#thread/' + thread);
+    await page.goto('/threads/' + thread);
     const conversation = page.locator('.conversation');
     const message = conversation.getByRole('textbox', { name: 'Message', exact: true });
     const picker = conversation.getByRole('button', { name: 'Model picker' });

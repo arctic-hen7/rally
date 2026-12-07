@@ -3,6 +3,7 @@ import { Button } from './components/controls';
 import { Collection, EmptyState, Page, TopBar } from './components/layout';
 import { When } from './components/time';
 import { kindOf, type Place } from './place';
+import { anyThreadPath, threadPath, withFocus } from './route';
 
 type Notification = {
     id: number;
@@ -61,7 +62,14 @@ export function InboxPage({
                                     className="group grid w-full grid-cols-[.5rem_minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-0.5 px-4 py-3 text-left hover:bg-hover/40"
                                     onClick={() => {
                                         read(n.id);
-                                        nav('thread/' + n.thread + (n.run ? '/run/' + n.run : ''));
+                                        nav(
+                                            withFocus(
+                                                place
+                                                    ? threadPath(place, { id: n.thread })
+                                                    : anyThreadPath(n.thread),
+                                                { run: n.run },
+                                            ),
+                                        );
                                     }}
                                 >
                                     <i

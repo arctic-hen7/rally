@@ -16,7 +16,6 @@ function DevelopmentApp() {
                 <Feedback
                     appName="Rally"
                     className="in-[body:has([data-composer])]:bottom-[max(70px,calc(56px+env(safe-area-inset-bottom)))]"
-                    useHashLocation
                     portalContainer={dialog}
                     enableKeyboardShortcuts={false}
                 />

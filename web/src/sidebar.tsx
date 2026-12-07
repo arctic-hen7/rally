@@ -15,6 +15,7 @@ import { IconButton, RowButton } from './components/controls';
 import { Avatar, Brand, StatusDot } from './components/identity';
 import { MissionNav, type ThreadSummary } from './mission-nav';
 import { kindOf, type Kind, type Place } from './place';
+import { pagePath, placePath, threadPath } from './route';
 
 const navigation = [
     ['Inbox', Inbox],
@@ -120,8 +121,8 @@ export function Sidebar({
             thread={threadId}
             revision={revision}
             focusedThreads={currentMission?.id === row.id ? currentMission.threads : undefined}
-            openMission={(id) => nav('mission/' + id)}
-            openThread={(id) => nav('thread/' + id)}
+            openMission={() => nav(placePath(row))}
+            openThread={(thread) => nav(threadPath(row, thread))}
         />
     );
     const mission = (row: Mission) =>
@@ -151,7 +152,7 @@ export function Sidebar({
                 <div className="flex h-13 shrink-0 items-center justify-between ps-2">
                     <button
                         className="inline-flex items-center gap-2 rounded-control text-[15px] font-semibold tracking-tight [&>img]:size-6 [&>img]:rounded-md"
-                        onClick={() => nav('Missions')}
+                        onClick={() => nav(pagePath('Missions'))}
                     >
                         <Brand />
                         Rally
@@ -174,7 +175,7 @@ export function Sidebar({
                         <RowButton
                             key={name}
                             aria-current={page === name ? 'page' : undefined}
-                            onClick={() => nav(name)}
+                            onClick={() => nav(pagePath(name))}
                         >
                             <Icon />
                             {name}
@@ -196,7 +197,7 @@ export function Sidebar({
                                 key={row.id}
                                 title={row.title}
                                 aria-current={current(row) ? 'page' : undefined}
-                                onClick={() => nav('mission/' + row.id)}
+                                onClick={() => nav(placePath(row))}
                             >
                                 <Avatar small agent name={row.title} />
                                 <span className="truncate">{row.title}</span>
@@ -211,7 +212,7 @@ export function Sidebar({
                     <Group
                         title="Missions"
                         add={() => newMission()}
-                        open={() => nav('Missions')}
+                        open={() => nav(pagePath('Missions'))}
                         current={page === 'Missions'}
                     >
                         {topics.map((topic) => {
@@ -264,7 +265,7 @@ export function Sidebar({
                 <button
                     className="profile -mx-2 flex min-h-13 shrink-0 items-center gap-2.5 border-t border-line px-4 py-2.5 text-[13px] hover:bg-elevated"
                     aria-current={page === 'Settings' ? 'page' : undefined}
-                    onClick={() => nav('Settings')}
+                    onClick={() => nav(pagePath('Settings'))}
                 >
                     <Avatar small name={userName} />
                     <b className="truncate font-medium">{userName}</b>

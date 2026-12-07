@@ -23,8 +23,8 @@ export function MissionNav({
     thread?: string;
     revision: number;
     focusedThreads?: ThreadSummary[];
-    openMission: (id: string) => void;
-    openThread: (id: string) => void;
+    openMission: () => void;
+    openThread: (thread: ThreadSummary) => void;
 }) {
     const workspace = kindOf(mission) === 'workspace';
     const [expanded, setExpanded] = useState(false);
@@ -59,7 +59,7 @@ export function MissionNav({
             key={t.id}
             compact
             aria-current={active && thread === t.id ? 'page' : undefined}
-            onClick={() => openThread(t.id)}
+            onClick={() => openThread(t)}
             title={t.title}
         >
             {t.kind === 'external' ? <Terminal /> : <MessageSquare />}
@@ -77,7 +77,7 @@ export function MissionNav({
                     title={mission.title}
                     aria-current={active ? 'page' : undefined}
                     aria-label={mission.title}
-                    onClick={() => openMission(mission.id)}
+                    onClick={openMission}
                 >
                     <span className="grid size-4 shrink-0 place-items-center text-muted [&>svg]:size-4">
                         {icon}

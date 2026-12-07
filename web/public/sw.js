@@ -5,7 +5,7 @@ self.addEventListener('push', (event) => {
     event.waitUntil(
         (async () => {
             const tabs = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-            if (tabs.some((tab) => tab.focused && new URL(tab.url).hash.includes(data.thread))) return;
+            if (tabs.some((tab) => tab.focused && tab.url.includes(data.thread))) return;
             await self.registration.showNotification(data.title || 'Rally', {
                 body: data.body,
                 data,
@@ -20,9 +20,9 @@ self.addEventListener('notificationclick', (event) => {
     const data = event.notification.data;
     event.waitUntil(
         self.clients.openWindow(
-            '/#thread/' +
+            '/threads/' +
                 encodeURIComponent(data.thread) +
-                (data.run ? '/run/' + encodeURIComponent(data.run) : ''),
+                (data.run ? '?run=' + encodeURIComponent(data.run) : ''),
         ),
     );
 });

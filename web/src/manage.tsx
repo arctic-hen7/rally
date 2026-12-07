@@ -19,6 +19,7 @@ import {
 import { Body } from './components/markdown';
 import { Avatar } from './components/identity';
 import { botFor, newPlaceForm } from './place';
+import { placePath } from './route';
 import { effortAfter, type Model } from './models';
 
 // Agents are most often used by talking to them, so link straight to that
@@ -30,7 +31,7 @@ function BotChatLink({ agent, data, edit, nav }: any) {
             className="justify-self-start"
             onClick={() =>
                 bot
-                    ? nav('mission/' + bot.id)
+                    ? nav(placePath(bot))
                     : edit(newPlaceForm('bot', data, { agent: agent.id, title: agent.name }))
             }
         >

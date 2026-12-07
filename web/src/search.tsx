@@ -4,6 +4,7 @@ import { api } from './api';
 import { RowButton, Select } from './components/controls';
 import { Modal } from './components/dialog';
 import { placeKey, type Place } from './place';
+import { anyThreadPath, placePath, withFocus } from './route';
 
 export function SearchDialog({
     places,
@@ -91,7 +92,7 @@ export function SearchDialog({
                     <RowButton
                         className="items-start! [&>div]:grid [&>div]:min-w-0"
                         key={p.id}
-                        onClick={() => open('mission/' + p.id)}
+                        onClick={() => open(placePath(p))}
                     >
                         <Flag />
                         <div>
@@ -104,7 +105,7 @@ export function SearchDialog({
                     <RowButton
                         className="items-start! [&>div]:grid [&>div]:min-w-0 [&_span]:line-clamp-2"
                         key={h.id}
-                        onClick={() => open('thread/' + h.thread + '/message/' + h.id)}
+                        onClick={() => open(withFocus(anyThreadPath(h.thread), { message: h.id }))}
                     >
                         <MessageSquare />
                         <div>

@@ -15,6 +15,7 @@ import { SearchDialog } from './search';
 import { Manage } from './manage';
 import { SettingsPage } from './settings';
 import { newPlaceForm, type Kind } from './place';
+import { anyThreadPath, go, inApp, legacy, parse, placePath, threadPath } from './route';
 
 const empty = {
     topics: [],
@@ -100,46 +101,74 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
             clearTimeout(timer);
         };
     }, [me]);
+    const showing =
+        page === 'Mission' && m?.id === mid && t?.thread?.mission === mid && (!tid || t.thread.id === tid);
     useEffect(() => {
         let lastAddress: string | undefined;
         function route() {
-            const address = location.hash.split('?')[0];
+            const old = legacy(location.hash);
+            if (old) history.replaceState(null, '', old);
             setForm(history.state?.rallyForm || null);
+            // An open form adds ?form= to the address it was opened from
+            const query = new URLSearchParams(location.search);
+            query.delete('form');
+            const address = location.pathname + '?' + query;
             if (address === lastAddress) return;
             lastAddress = address;
-            const [kind, key, detail, rid] = address
-                .slice(1)
-                .split('?')[0]
-                .split('/')
-                .map(decodeURIComponent);
+            const r = parse(location);
             setSidebar(false);
             setDetails(false);
-            setRun(detail === 'run' ? rid : '');
-            setFocusMessage(detail === 'message' ? Number(rid) : 0);
-            if (kind === 'thread' && key) {
-                setPage('Mission');
-                setTid(key);
-                api('thread.show', { thread: key })
-                    .then((x) => {
-                        if (location.hash.split('?')[0] === address) setMid(x.thread.mission);
-                    })
-                    .catch((e) => setError(e.message));
-            } else if (kind === 'mission' && key) {
-                setPage('Mission');
-                setMid(key);
-                setTid('');
-            } else {
-                setPage(
-                    ['Inbox', 'Agents', 'Skills', 'Routines', 'Settings'].includes(kind) ? kind : 'Missions',
-                );
+            setPage(r.page);
+            if (r.page !== 'Mission') {
                 setTid('');
                 setMid('');
+                return;
             }
+            setRun(r.run ?? '');
+            setFocusMessage(r.message ?? 0);
+            setTid(r.thread ?? '');
+            if (r.place) setMid(r.place);
+            else
+                api('thread.show', { thread: r.thread })
+                    .then((x) => {
+                        if (location.pathname + '?' + query === address) setMid(x.thread.mission);
+                    })
+                    .catch((e) => setError(e.message));
         }
         if (me) route();
-        window.addEventListener('hashchange', route);
-        return () => window.removeEventListener('hashchange', route);
+        window.addEventListener('popstate', route);
+        return () => window.removeEventListener('popstate', route);
     }, [me]);
+    // Links into the app, such as references in messages, move within it instead of reloading
+    useEffect(() => {
+        function follow(e: MouseEvent) {
+            const link = (e.target as Element).closest?.('a');
+            if (
+                !link ||
+                link.target ||
+                link.origin !== location.origin ||
+                !inApp(link.pathname) ||
+                e.defaultPrevented ||
+                e.button ||
+                e.metaKey ||
+                e.ctrlKey ||
+                e.shiftKey ||
+                e.altKey
+            )
+                return;
+            e.preventDefault();
+            go(link.pathname + link.search);
+        }
+        document.addEventListener('click', follow);
+        return () => document.removeEventListener('click', follow);
+    }, []);
+    // Address the open place by its kind, so a bot chat reached by an old or generic link reads /bots/…
+    useEffect(() => {
+        if (!showing || form) return;
+        const canonical = tid ? threadPath(m, t.thread) : placePath(m);
+        if (location.pathname !== canonical)
+            history.replaceState(history.state, '', canonical + location.search);
+    });
     useEffect(() => {
         if (!mid || page !== 'Mission') return;
         let current = true;
@@ -198,9 +227,9 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
         window.addEventListener('keydown', key);
         return () => window.removeEventListener('keydown', key);
     }, []);
-    const nav = (s: string) => {
+    const nav = (path: string) => {
         setSidebar(false);
-        location.hash = s;
+        go(path);
     };
     const act = async (op: string, d: any) => {
         try {
@@ -213,10 +242,8 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
         }
     };
     const openForm = (next: Form) => {
-        const from = location.hash.split('?')[0] || '#' + page;
-        history.pushState({ rallyForm: next }, '', from + '?form=' + encodeURIComponent(next.op!));
         setSidebar(false);
-        window.dispatchEvent(new HashChangeEvent('hashchange'));
+        go(location.pathname + '?form=' + encodeURIComponent(next.op!), { rallyForm: next });
     };
     const newMission = (topic?: string, kind: Kind = 'mission') =>
         openForm(newPlaceForm(kind, all, topic ? { topic } : {}));
@@ -231,8 +258,6 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
             </main>
         );
     if (!me) return <Auth done={auth} />;
-    const showing =
-        page === 'Mission' && m?.id === mid && t?.thread?.mission === mid && (!tid || t.thread.id === tid);
     return (
         <Shell.Provider value={shell}>
             <div className="flex h-dvh w-full overflow-hidden bg-canvas">
@@ -297,7 +322,7 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
                         ) : page === 'Missions' ? (
                             <MissionsPage
                                 all={all}
-                                open={(id) => nav('mission/' + id)}
+                                open={(id) => nav(placePath({ id }))}
                                 newMission={newMission}
                                 refresh={refresh}
                             />
@@ -347,11 +372,11 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
                             changed={refresh}
                             close={() => history.back()}
                             saved={(result) => {
-                                if (['mission.create', 'thread.create'].includes(form.op!)) {
-                                    const target = form.op === 'thread.create' ? 'thread' : 'mission';
-                                    history.replaceState(null, '', '#' + target + '/' + result.id);
-                                    window.dispatchEvent(new HashChangeEvent('hashchange'));
-                                } else history.back();
+                                if (form.op === 'mission.create')
+                                    go(placePath({ id: result.id, kind: form.initial?.kind }), null, true);
+                                else if (form.op === 'thread.create')
+                                    go(anyThreadPath(result.id), null, true);
+                                else history.back();
                             }}
                         />
                     )}
