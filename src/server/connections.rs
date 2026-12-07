@@ -218,6 +218,10 @@ async fn forward(
         | (&Method::POST, "git-receive-pack", None) => "git-receive-pack",
         _ => bail!("Invalid Git operation"),
     };
+    let requesting_run = match &scope {
+        Scope::Run { run, .. } => Some(run.clone()),
+        _ => None,
+    };
     let scope = if let Scope::Run { mission, run } = scope {
         let active:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM runs r JOIN sessions s ON s.id=r.session JOIN threads t ON t.id=s.thread JOIN members m ON m.mission=t.mission AND m.principal=s.agent WHERE r.id=$1 AND t.mission=$2 AND r.status='working')").bind(run).bind(&mission).fetch_one(&app.db).await?;
         if !active {
@@ -243,7 +247,7 @@ async fn forward(
                 && service == "git-upload-pack"
                 && let Some(url) = &routed
             {
-                routing::request(app, &mid, url).await?;
+                routing::request(app, &mid, url, requesting_run.as_deref()).await?;
                 bail!("Git read access requested for {url}");
             }
             let active: Vec<_> = rows

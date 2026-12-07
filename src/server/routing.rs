@@ -331,7 +331,7 @@ pub fn identity(remote: &str) -> String {
         .unwrap_or_else(|_| remote.to_owned())
 }
 
-pub async fn request(app: &App, mid: &str, remote: &str) -> Result<()> {
+pub async fn request(app: &App, mid: &str, remote: &str, run: Option<&str>) -> Result<()> {
     let mut tx = app.db.begin().await?;
     let key = identity(remote);
     let managed: bool = sqlx::query_scalar("SELECT git_route_covers($1)")
@@ -361,8 +361,8 @@ pub async fn request(app: &App, mid: &str, remote: &str) -> Result<()> {
     .execute(&mut *tx)
     .await?;
     if inserted.rows_affected() > 0 {
-        sqlx::query("INSERT INTO notifications(person,thread,reason,summary) SELECT p.id,t.id,'git-access',$2 FROM people p JOIN threads t ON t.mission=$1 AND t.kind='main' WHERE p.kind='user' AND can_read(p.id,$1) AND (can_chat(p.id,t.id) OR EXISTS(SELECT 1 FROM subscriptions WHERE thread=t.id AND person=p.id AND mode='all')) AND NOT EXISTS(SELECT 1 FROM subscriptions s WHERE s.thread=t.id AND s.person=p.id AND s.mode='muted')")
-            .bind(mid).bind(format!("Git read access requested for {remote}")).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO notifications(person,thread,reason,summary) SELECT p.id,t.id,'git-access',$2 FROM people p JOIN threads t ON t.id=coalesce((SELECT s.thread FROM runs r JOIN sessions s ON s.id=r.session WHERE r.id=$3),(SELECT id FROM threads WHERE mission=$1 AND kind='main')) WHERE p.kind='user' AND can_read(p.id,$1) AND (can_chat(p.id,t.id) OR EXISTS(SELECT 1 FROM subscriptions WHERE thread=t.id AND person=p.id AND mode='all')) AND NOT EXISTS(SELECT 1 FROM subscriptions s WHERE s.thread=t.id AND s.person=p.id AND s.mode='muted')")
+            .bind(mid).bind(format!("Git read access requested for {remote}")).bind(run).execute(&mut *tx).await?;
     }
     tx.commit().await?;
     if inserted.rows_affected() > 0 {

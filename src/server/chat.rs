@@ -734,7 +734,7 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
         }
         "run.show" | "run.stop" | "run.steer" | "run.answer" => {
             let rid = field(d, "run")?;
-            let mut r=one(db,"SELECT (to_jsonb(r)-'token_digest'-'readers'-'grants'-'instructions')||jsonb_build_object('thread',s.thread,'agent',s.agent,'name',a.name,'mission',t.mission) FROM runs r JOIN sessions s ON s.id=r.session JOIN threads t ON t.id=s.thread JOIN agents a ON a.id=s.agent WHERE r.id=$1",&[rid]).await?;
+            let mut r=one(db,"SELECT (to_jsonb(r)-'token_digest'-'readers'-'grants'-'instructions'-'ceiling')||jsonb_build_object('thread',s.thread,'agent',s.agent,'name',a.name,'mission',t.mission,'final',(SELECT body FROM messages WHERE thread=s.thread AND origin_key=r.id)) FROM runs r JOIN sessions s ON s.id=r.session JOIN threads t ON t.id=s.thread JOIN agents a ON a.id=s.agent WHERE r.id=$1",&[rid]).await?;
             thread(app, a, &json!({"thread":r["thread"]}), op != "run.show").await?;
             if op != "run.show" {
                 personal(a)?;
