@@ -72,6 +72,17 @@ python3 tests/hosted_smoke.py
 
 Set `RALLY_LISTEN=127.0.0.1:18879` in the disposable config for the example port. Bootstrap the fixture's organisation owner first. The hosted smoke test dispatches two turns to a real Codex harness, runs a shell command inside its container and checks the resulting file on the host. Set `RALLY_TEST_GIT_ORIGIN` for the smoke test if you have started the disposable HTTPS forge from `tests/git_forge.py` on the test network and configured its CA on the server. The offline provider will also ask Codex to fetch and push the fixture repository. For the routine round trip, set `RALLY_TOKEN` to a token from this test organisation and run `python3 tests/compose_smoke.py`. The routine verifies the engine socket is absent in its container and uses the mounted CLI to post to the test mission. Shut down the specific Compose project with the same env file and file list.
 
+## Test against real Codex
+
+The suites above use scripted or offline model peers, so they can't catch a worker image that drops a binary Codex needs, a change in the Codex protocol, or instructions a real model misreads. Before changing the runtime image, the harness integration or the built-in skills, run the live suite on a machine with Podman and a Codex login:
+
+```sh
+cargo build --locked --bins
+RALLY_TEST_ADMIN_URL=postgresql://rally:rally@127.0.0.1:5433/postgres python3 tests/live.py
+```
+
+It builds the worker image as `localhost/rally-runtime:live`, starts a server with a temporary database, and runs a few short, low-effort turns through Podman. The turns cover the model catalogue, developer instructions, native skill discovery, shell tools in the mission workspace, a search across threads with the Rally CLI and session resumption. They use the development server's login at `.rally-dev/codex/auth.json` (created by `just dev-setup`, see **Run from a checkout**) unless `RALLY_LIVE_AUTH` names another credential file. They also use the catalogue's default model unless `RALLY_LIVE_MODEL` is set. The suite isn't part of CI because it spends model usage and needs a real account.
+
 ## CI and releases
 
 GitHub Actions runs Rust and frontend builds and the PostgreSQL/Chromium integration suite. A pushed `v*` release tag produces a standalone `rally-cli-<tag>-<platform>` binary and SHA-256 checksum for each of Linux x86-64, Linux ARM64, Intel Mac and Apple Silicon. Each platform also has a release archive. Linux archives include the server, CLI, web app, worker context and docs.
