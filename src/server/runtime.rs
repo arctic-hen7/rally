@@ -277,9 +277,14 @@ async fn drive(app: &App, rid: &str, token: &str, resuming: bool) -> Result<()> 
     tokio::fs::create_dir_all(&home).await?;
     let context = app.root.join("contexts").join(rid);
     tokio::fs::create_dir_all(&context).await?;
-    let bundle = super::skills::bundle(app, mid, field(&r, "agent")?).await?;
-    if !context.join("skills").is_dir() {
-        rally_teams::materialize_skills(&context.join("skills"), &bundle)?;
+    // Codex discovers skills in its home and loads one only when its description
+    // fits the task. Install the run's set once, so an interrupted run keeps it.
+    let skills = home.join("skills").join("rally");
+    if tokio::fs::read_to_string(skills.join(".run")).await.ok().as_deref() != Some(rid) {
+        let bundle = super::skills::bundle(app, mid, field(&r, "agent")?).await?;
+        let _ = tokio::fs::remove_dir_all(&skills).await;
+        rally_teams::materialize_skills(&skills, &bundle)?;
+        tokio::fs::write(skills.join(".run"), rid).await?;
     }
     let acp = var("RALLY_ADAPTER", "codex") == "acp";
     let lease = app.provider.prepare(app, &home, !acp)?;
@@ -459,10 +464,8 @@ async fn conversation(
     } else {
         "/rally/context".into()
     };
-    let instructions = format!(
-        "{}\nYou are working in Rally mission #{mid}. Workspace skills, including the Rally CLI guide, are in {files}/skills. Read the relevant SKILL.md. Use the Rally skill for your available context and access requests. Return your final answer to this conversation.",
-        opt(r, "instructions")
-    );
+    // The agent's own instructions; Rally's guidance reaches it as skills
+    let instructions = opt(r, "instructions");
     let native = r["native"].as_str();
     let native_id;
     let mut forked = false;
@@ -506,8 +509,8 @@ async fn conversation(
         } else {
             "danger-full-access"
         };
-        let mut params =
-            json!({"cwd":cwd,"model":model,"approvalPolicy":"never","sandbox":sandbox});
+        // Each run starts a fresh app-server, so these also refresh a resumed or forked thread
+        let mut params = json!({"cwd":cwd,"model":model,"developerInstructions":instructions,"approvalPolicy":"never","sandbox":sandbox});
         let method = if let Some(native) = native {
             params["threadId"] = json!(native);
             params["excludeTurns"] = json!(!resuming);
@@ -606,7 +609,11 @@ async fn conversation(
         "We got interrupted, continue".to_string()
     } else {
         // ACP adapters may only accept instructions as part of the session prompt
-        let prefix = if acp { instructions.as_str() } else { "" };
+        let prefix = if acp && !instructions.is_empty() {
+            format!("{instructions}\n\n")
+        } else {
+            String::new()
+        };
         format!(
             "{prefix}{history}\n\n### Addressed by {}\n{}\nReferences: {}",
             addressed.get::<String, _>("author"),
@@ -631,7 +638,6 @@ async fn conversation(
                 json!({
                     "threadId":native_id,
                     "effort":effort,
-                    "additionalContext":{"rally_instructions":{"kind":"application","value":instructions}},
                     "input":[{"type":"text","text":prompt}]
                 }),
             )

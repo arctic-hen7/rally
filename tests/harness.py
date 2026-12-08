@@ -83,6 +83,7 @@ for line in sys.stdin:
         rollout.write_text("fixture rollout")
         if method == "thread/resume":
             assert params["threadId"] == native
+        (home / "developer-instructions.txt").write_text(params.get("developerInstructions") or "")
         send({"id": req, "result": {"thread": {"id": native, "turns": [], "path": str(rollout)}}})
     elif method == "model/list":
         effort = lambda e: {"reasoningEffort": e, "description": e.title()}
@@ -98,9 +99,7 @@ for line in sys.stdin:
         send({"id": req, "result": {"type": "chatgptAuthTokens"}})
     elif method == "turn/start":
         text = params["input"][0]["text"]
-        instructions = params["additionalContext"]["rally_instructions"]
-        assert instructions["kind"] == "application"
-        (home / "developer-instructions.txt").write_text(instructions["value"])
+        assert "additionalContext" not in params
         turn = "turn-" + os.environ["RALLY_RUN"]
         (home / "last-input.txt").write_text(text)
         (home / "last-effort.txt").write_text(params["effort"])

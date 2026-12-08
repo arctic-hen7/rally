@@ -171,15 +171,6 @@ pub fn command(
                 "{}:/rally/context:ro",
                 host_root.join("contexts").join(rid).display()
             ),
-            "--volume",
-            &format!(
-                "{}:/root/.agents/skills:ro",
-                host_root
-                    .join("contexts")
-                    .join(rid)
-                    .join("skills")
-                    .display()
-            ),
         ]);
     }
     let mounts: Vec<String> = serde_json::from_str(&var("RALLY_RUNTIME_MOUNTS", "[]"))?;

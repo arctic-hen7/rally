@@ -498,6 +498,9 @@ class Suite:
         session_home = self.root / "data/sessions" / get2()["session"]
         assert "unaddressed observation" in (session_home / "last-input.txt").read_text()
         assert "Use the revised role" in (session_home / "developer-instructions.txt").read_text()
+        # Codex discovers Rally's guidance as native skills rather than through the prompt
+        assert "name: rally" in (session_home / "skills/rally/rally/SKILL.md").read_text()
+        assert "SKILL.md" not in (session_home / "developer-instructions.txt").read_text()
         self.stop()
         self.server()
         wait(lambda: get2()["status"] == "done", "Interrupted work did not resume")
