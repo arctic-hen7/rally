@@ -187,6 +187,7 @@ test('mobile navigation, mission shell and PWA manifest', async ({ page }, info)
     await page.getByRole('navigation').getByRole('link', { name: 'Agents', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Agents', exact: true })).toBeVisible();
     expect((await (await page.request.get('/manifest.webmanifest')).json()).display).toBe('standalone');
+    await expect(page.locator('link[rel="manifest"]')).toHaveAttribute('crossorigin', 'use-credentials');
 });
 
 test('thread menus fit the conversation on a phone and beside a details pane', async ({ page }) => {
