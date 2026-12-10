@@ -462,7 +462,8 @@ impl Transcriber for ChatGpt {
                 {
                     stale = Some(rally_teams::digest(access));
                 }
-                result => return Ok(field(&result?, "text")?.to_owned()),
+                // A recording without speech comes back without text
+                result => return Ok(opt(&result?, "text").to_owned()),
             }
         }
     }
