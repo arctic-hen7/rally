@@ -1,0 +1,294 @@
+# Every ref is tested. Main publishes amd64 edge images and v-prefixed tags publish releases,
+# each only once its tests pass. See "CI and releases" in docs/development.md.
+name: Build, test and publish
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Main and tags finish each run. A newer main commit replaces the queued one.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      channel: ${{ steps.plan.outputs.channel }}
+      version: ${{ steps.plan.outputs.version }}
+      tags: ${{ steps.plan.outputs.tags }}
+      image: ${{ steps.plan.outputs.image }}
+      runtime-tag: ${{ steps.plan.outputs.runtime-tag }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Plan the build and apply its version to Cargo
+        id: plan
+        run: python3 scripts/build-plan.py
+      - if: steps.plan.outputs.channel != 'none'
+        uses: actions/upload-artifact@v4
+        with:
+          name: cargo-manifests
+          path: |
+            Cargo.toml
+            Cargo.lock
+          if-no-files-found: error
+      - name: Package the versioned deployment example
+        if: steps.plan.outputs.channel == 'release'
+        run: sh scripts/package-compose.sh "v${{ steps.plan.outputs.version }}" "${{ steps.plan.outputs.image }}"
+      - if: steps.plan.outputs.channel == 'release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: rally-compose
+          path: artifacts/*
+          if-no-files-found: error
+
+  test:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: rally-ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready --health-interval 5s
+          --health-timeout 3s --health-retries 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - uses: oven-sh/setup-bun@v2
+      - run: sudo apt-get update && sudo apt-get install -y libssl-dev libcurl4-openssl-dev pkg-config postgresql-client
+      - name: Verify source-free Compose bundle
+        run: python3 tests/release_compose.py
+      - run: cargo fmt --all --check && cargo test --locked && cargo build --locked --bins
+      - name: Verify each ref's build plan and versions
+        run: python3 tests/build_plan.py
+      - name: Verify the distributable CLI crate
+        run: cargo package --locked -p rally-cli
+      - working-directory: web
+        run: bun install --frozen-lockfile && bun x tsc --noEmit && bun run build && bun x playwright install --with-deps chromium
+      - run: sh scripts/fetch-embeddings.sh "$RUNNER_TEMP/rally-embeddings"
+      - name: Exercise server, CLI, Git, OIDC, hooks, agent recovery, routines and PWA
+        env:
+          RALLY_TEST_ADMIN_URL: postgres://postgres:rally-ci@127.0.0.1:5432/postgres
+          RALLY_TEST_BROWSER: '1'
+        run: RALLY_EMBEDDING_DIR="$RUNNER_TEMP/rally-embeddings" python3 tests/integration.py
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: browser-diagnostics
+          path: web/test-results/
+
+  # Compiles each platform once, for its release archive and, on Linux, its images
+  build:
+    needs: plan
+    if: needs.plan.outputs.channel != 'none'
+    strategy:
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    env:
+      CARGO_BUILD_TARGET: ${{ matrix.target }}
+      CHANNEL: ${{ needs.plan.outputs.channel }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      IMAGE: ${{ needs.plan.outputs.image }}
+      DOCKER_BUILD_RECORD_UPLOAD: 'false'
+      LABELS: |
+        org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+        org.opencontainers.image.revision=${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: cargo-manifests
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - uses: oven-sh/setup-bun@v2
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libssl-dev libcurl4-openssl-dev pkg-config
+          (cd web && bun install --frozen-lockfile && bun run build)
+          cargo build --release --locked --bins
+      - if: runner.os == 'macOS'
+        run: cargo build --release --locked -p rally-cli --bin rally
+
+      - if: matrix.arch
+        uses: docker/setup-buildx-action@v3
+      - if: matrix.arch
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Each worker build context is published once per architecture. Reusing it keeps
+      # the worker's digest stable, so images derived from it stay cached across builds.
+      - name: Find the worker for this build context
+        if: matrix.arch
+        id: worker
+        env:
+          REF: ${{ needs.plan.outputs.image }}-runtime:${{ needs.plan.outputs.runtime-tag }}-${{ matrix.arch }}
+        run: |
+          digest=$(docker buildx imagetools inspect "$REF" --format '{{json .Manifest}}' 2>/dev/null | jq -r .digest) || digest=
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Build worker image
+        if: matrix.arch && !steps.worker.outputs.digest
+        id: runtime
+        uses: docker/build-push-action@v6
+        with:
+          context: runtime
+          file: runtime/Containerfile
+          platforms: linux/${{ matrix.arch }}
+          push: true
+          tags: ${{ steps.worker.outputs.ref }}
+          labels: ${{ env.LABELS }}
+      - name: Stage the native server build
+        if: matrix.arch
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          cp "target/$CARGO_BUILD_TARGET/release/rally" "target/$CARGO_BUILD_TARGET/release/rally-server" "$RUNNER_TEMP/bin/"
+      - name: Build server image
+        if: matrix.arch
+        id: server
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Containerfile
+          build-contexts: |
+            bin=${{ runner.temp }}/bin
+            web=web/dist
+          platforms: linux/${{ matrix.arch }}
+          build-args: |
+            RALLY_RUNTIME_MODE=pull
+            RALLY_RUNTIME_IMAGE=${{ steps.worker.outputs.ref }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          labels: |
+            ${{ env.LABELS }}
+            org.opencontainers.image.version=v${{ env.VERSION }}
+      - name: Check the server image runs its build
+        if: matrix.arch
+        env:
+          SERVER: ${{ env.IMAGE }}@${{ steps.server.outputs.digest }}
+        run: |
+          test "$(docker run --rm --entrypoint rally-server "$SERVER" --version)" = "rally-server $VERSION"
+          test "$(docker run --rm --entrypoint rally "$SERVER" --version)" = "rally $VERSION"
+      - name: Record registry digests
+        if: matrix.arch
+        env:
+          SERVER_DIGEST: ${{ steps.server.outputs.digest }}
+          RUNTIME_DIGEST: ${{ steps.worker.outputs.digest || steps.runtime.outputs.digest }}
+        run: |
+          mkdir -p digests
+          printf '%s\n' "$SERVER_DIGEST" > digests/server
+          printf '%s\n' "$RUNTIME_DIGEST" > digests/runtime
+      - if: matrix.arch
+        uses: actions/upload-artifact@v4
+        with:
+          name: digests-${{ matrix.arch }}
+          path: digests/
+          if-no-files-found: error
+
+      - if: env.CHANNEL == 'release'
+        run: sh scripts/package-release.sh "v$VERSION" "${{ matrix.platform }}"
+      - name: Verify standalone CLI
+        if: env.CHANNEL == 'release'
+        shell: bash
+        env:
+          CLI: rally-cli-v${{ env.VERSION }}-${{ matrix.platform }}
+        run: |
+          cd artifacts
+          shasum -a 256 -c "$CLI.sha256"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+              arch=${CARGO_BUILD_TARGET%%-*}
+              lipo "$CLI" -verify_arch "${arch/aarch64/arm64}"
+          fi
+          if [[ "$(rustc -vV | sed -n 's/^host: //p')" == "$CARGO_BUILD_TARGET" ]]; then
+              test "$("./$CLI" --version)" = "rally $VERSION"
+          fi
+      - if: env.CHANNEL == 'release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: rally-${{ matrix.platform }}
+          path: artifacts/*
+          if-no-files-found: error
+
+  # Tags images only once the commit's tests and every build have passed
+  promote:
+    needs: [plan, test, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: digests-*
+          path: digests
+      - name: Publish multi-architecture tags
+        env:
+          IMAGE: ${{ needs.plan.outputs.image }}
+          TAGS: ${{ needs.plan.outputs.tags }}
+        run: |
+          for component in runtime server; do
+              image="$IMAGE"
+              if [ "$component" = runtime ]; then image="$image-runtime"; fi
+              tags=()
+              for tag in $TAGS; do tags+=(--tag "$image:$tag"); done
+              sources=()
+              for digest in digests/*/"$component"; do sources+=("$image@$(cat "$digest")"); done
+              docker buildx imagetools create "${tags[@]}" "${sources[@]}"
+          done
+
+  crates-io:
+    needs: [plan, promote]
+    if: needs.plan.outputs.channel == 'release'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: cargo-manifests
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Publish the Rally CLI
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        # The versioned manifests come from the plan job
+        run: cargo publish --locked --allow-dirty -p rally-cli --registry crates-io
+
+  github-release:
+    needs: [plan, crates-io]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: rally-*
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*
+          generate_release_notes: true
+          prerelease: ${{ contains(needs.plan.outputs.version, '-') }}

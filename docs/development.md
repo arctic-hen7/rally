@@ -85,20 +85,31 @@ It builds the worker image as `localhost/rally-runtime:live`, starts a server wi
 
 ## CI and releases
 
-GitHub Actions runs Rust and frontend builds and the PostgreSQL/Chromium integration suite. A pushed `v*` release tag produces a standalone `rally-cli-<tag>-<platform>` binary and SHA-256 checksum for each of Linux x86-64, Linux ARM64, Intel Mac and Apple Silicon. Each platform also has a release archive. Linux archives include the server, CLI, web app, worker context and docs.
+GitHub Actions runs the **Build, test and publish** workflow on every push and pull request. `scripts/build-plan.py` chooses a channel from the Git ref:
 
-On native Linux runners, the workflow builds the server and worker images for both architectures and combines their registry digests into version-tagged GHCR images. After the images and crates.io package are published, the workflow attaches the standalone binaries, archives, deployment bundle (`rally-compose.tar.gz`) and checksums to the GitHub release.
+| Ref | Channel | Publishes |
+| --- | --- | --- |
+| `main` | Edge | Linux AMD64 server and worker images tagged `v0.0.0-edge.<commits>.g<hash>` and `edge` |
+| `v*` tag | Release | AMD64 and ARM64 images, standalone CLI binaries, release archives, the deployment bundle and the `rally-cli` crate |
+| Any other ref | None | Nothing |
+
+Every ref runs the Rust and frontend builds and the PostgreSQL/Chromium integration suite. For a published channel, the plan writes the version into the Cargo manifest and lockfile, which every later job uses. Ordinary source builds use `0.0.0-dev`. Each platform compiles once. On Linux, the native binaries and web build replace the `bin` and `web` stages of the `Containerfile` through named build contexts, so the images run the same build as the release archive. Images are pushed by digest while the tests run and only receive tags once the tests and every build pass.
+
+The worker image is published once per `runtime/` build context and architecture as `rally-runtime:tree-<hash>-<arch>`, and each server image names its worker that way. A commit that leaves `runtime/` unchanged reuses the published worker, so images derived from it keep their layer cache. The worker also receives the server's version and channel tags.
+
+Superseded runs on other branches and pull requests are cancelled. On `main`, a running build finishes and the newest waiting commit builds next, so edge keeps up with rapid commits. Edge builds are never published to crates.io or GitHub Releases. To follow edge, use `ghcr.io/arctic-hen7/rally:edge` as the server image, or pin an exact `v0.0.0-edge.…` tag. `rally-server --version` reports the running build. Edge servers update the database schema from `main` on startup, so back up before moving to a newer build.
+
+A release produces a standalone `rally-cli-<tag>-<platform>` binary and SHA-256 checksum for each of Linux x86-64, Linux ARM64, Intel Mac and Apple Silicon. Each platform also has a release archive. Linux archives include the server, CLI, web app, worker context and docs. Stable releases also move the `latest` image tags. After the images and crates.io package are published, the workflow attaches the standalone binaries, archives, deployment bundle (`rally-compose.tar.gz`) and checksums to the GitHub release.
 
 ### Cut a release
 
-Once **Build and test** passes on the commit you want to release, create and push an annotated Git tag. For example, to release that commit as the third candidate:
+Tag the commit you want to release and push the tag. The workflow tests the tagged commit before publishing anything. For example, to release `HEAD` as the fourth candidate:
 
 ```sh
-git -c tag.gpgSign=false tag -a v0.1.0-rc.3 -m "Rally 0.1.0-rc.3"
-git push origin refs/tags/v0.1.0-rc.3
+just release v0.1.0-rc.4
 ```
 
-The pushed tag supplies the release version, including the exact spelling of any prerelease suffix. Use a `v` followed by a SemVer version compatible with container tags, such as `v0.1.0` or `v0.1.0-rc.3`. Actions writes the tag version into the build checkout and shares the resulting Cargo manifest and lockfile with the binary, image and crates.io jobs. Ordinary source builds use `0.0.0-dev`. The release requires no version-bump commit.
+The pushed tag supplies the release version, including the exact spelling of any prerelease suffix. Use a `v` followed by a SemVer version compatible with container tags, such as `v0.1.0` or `v0.1.0-rc.4`. The release requires no version-bump commit.
 
 Actions uses the repository secret `CARGO_REGISTRY_TOKEN` to publish updates to `rally-cli` and the built-in repository token for GHCR. Prerelease bundles are on the versioned GitHub release page. If a job fails after publication, rerun the failed jobs on the same workflow run.
 

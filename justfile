@@ -51,6 +51,15 @@ dev-image:
 db-stop:
     podman stop "$RALLY_DEV_DB_CONTAINER"
 
+# Tag HEAD as a release and push it, which publishes it once CI passes
+[positional-arguments]
+release tag:
+    #!/usr/bin/env bash
+    set -eu
+    [[ $1 == v* ]] || { echo "Release tags begin with 'v', for example v0.1.0" >&2; exit 1; }
+    git tag -a "$1" -m "Rally ${1#v}"
+    git push origin "refs/tags/$1"
+
 # Start the development Postgres container
 _db:
     #!/usr/bin/env bash
