@@ -7,11 +7,26 @@ import {
     type KeyboardEvent,
     type ReactNode,
 } from 'react';
-import { Activity, ArrowUp, AtSign, ChevronDown, ChevronRight, Hash, MessageSquare } from 'lucide-react';
+import {
+    Activity,
+    ArrowUp,
+    AtSign,
+    ChevronDown,
+    ChevronRight,
+    Download,
+    Hash,
+    LoaderCircle,
+    MessageSquare,
+    Mic,
+    RotateCw,
+    Square,
+    Trash2,
+} from 'lucide-react';
 import { Button, IconButton, RowButton } from './components/controls';
 import { Avatar } from './components/identity';
-import { EmptyState, FieldError } from './components/layout';
+import { EmptyState, FieldError, Notice } from './components/layout';
 import { api } from './api';
+import { download, drop, transcribe, useDictation } from './dictation';
 import { InlineWork } from './work';
 import { Body } from './components/markdown';
 
@@ -299,6 +314,11 @@ export function Timeline({
 
 type Suggestion = { id: string; name: string; display?: string };
 
+function clock(ms: number) {
+    const seconds = Math.floor(ms / 1000);
+    return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
 export function ChatComposer({
     placeholder,
     value,
@@ -313,7 +333,13 @@ export function ChatComposer({
     queue,
     mentions = true,
     footer,
+    dictation,
+    live,
 }: {
+    // The draft that dictation fills, if the composer offers it
+    dictation?: string;
+    // Shown in place of Send while the composer is empty
+    live?: ReactNode;
     placeholder: string;
     mentions?: boolean;
     footer?: ReactNode;
@@ -338,6 +364,14 @@ export function ChatComposer({
     const current = listed[Math.min(active, listed.length - 1)];
     const listedIds = listed.map((item) => item.id).join();
     useEffect(() => setActive(0), [listedIds]);
+    const dictate = useDictation(dictation ?? '', () => input.current?.selectionStart ?? value.length);
+    // Redraw the recording indicator as the level and clock move
+    const [, redraw] = useState(0);
+    useEffect(() => {
+        if (dictate.phase !== 'recording') return;
+        const timer = setInterval(() => redraw((n) => n + 1), 120);
+        return () => clearInterval(timer);
+    }, [dictate.phase]);
     function insert(prefix: string) {
         insertPrefix?.(prefix);
         input.current?.focus();
@@ -365,6 +399,47 @@ export function ChatComposer({
             <div className="mx-auto max-w-thread">
                 {/* Notices rise out from behind the composer, as a shelf on its top edge */}
                 <div className="composer-tray mx-6 max-h-[24dvh] divide-y divide-line overflow-auto overscroll-contain rounded-t-2xl border border-b-0 border-control bg-surface empty:hidden [@media(max-height:480px)]:max-h-[16dvh] [&>*]:rounded-none [&>*]:border-0 [&>*]:bg-transparent [&>*]:px-4 [&>*]:py-2">
+                    {dictate.phase === 'recording' && (
+                        <Notice>
+                            <span
+                                aria-hidden
+                                className="size-2 rounded-full bg-danger transition-transform"
+                                style={{ transform: `scale(${1 + dictate.level() * 1.4})` }}
+                            />
+                            <span role="status">Recording {clock(dictate.elapsed())}</span>
+                        </Notice>
+                    )}
+                    {dictate.waiting.map((recording) => (
+                        <Notice tone="warning" key={recording.id}>
+                            <Mic />
+                            <span className="min-w-0 flex-1">
+                                {recording.busy
+                                    ? 'Transcribing'
+                                    : recording.error
+                                      ? "Couldn't transcribe"
+                                      : 'Unfinished'}{' '}
+                                dictation from{' '}
+                                {new Date(recording.started).toLocaleTimeString([], { timeStyle: 'short' })} ·{' '}
+                                {clock((recording.samples / 16000) * 1000)}
+                                {recording.error && !recording.busy && (
+                                    <small className="block text-secondary">{recording.error}</small>
+                                )}
+                            </span>
+                            <Button disabled={recording.busy} onClick={() => transcribe(recording)}>
+                                <RotateCw />
+                                Retry
+                            </Button>
+                            <Button onClick={() => download(recording)}>
+                                <Download />
+                                Download
+                            </Button>
+                            <Button tone="quiet" disabled={recording.busy} onClick={() => drop(recording)}>
+                                <Trash2 />
+                                Drop it
+                            </Button>
+                        </Notice>
+                    ))}
+                    {dictate.error && <FieldError>{dictate.error}</FieldError>}
                     {children}
                 </div>
                 <div className="composer-box relative z-1 rounded-3xl border border-control bg-elevated p-2 shadow-lg shadow-black/10 focus-within:border-muted/80">
@@ -427,18 +502,47 @@ export function ChatComposer({
                             )}
                             {options}
                         </div>
-                        <IconButton
-                            title="Send message"
-                            tone="primary"
-                            className="ms-auto rounded-full"
-                            disabled={disabled}
-                            onClick={() => {
-                                setMenu(false);
-                                send();
-                            }}
-                        >
-                            <ArrowUp />
-                        </IconButton>
+                        <div className="ms-auto flex items-center gap-1">
+                            {dictation && (
+                                <IconButton
+                                    title={
+                                        dictate.phase === 'recording'
+                                            ? 'Stop and transcribe'
+                                            : dictate.phase === 'transcribing'
+                                              ? 'Transcribing'
+                                              : 'Dictate'
+                                    }
+                                    aria-pressed={dictate.phase === 'recording'}
+                                    className="rounded-full aria-pressed:bg-danger/15! aria-pressed:text-danger!"
+                                    disabled={dictate.phase === 'transcribing'}
+                                    onClick={dictate.toggle}
+                                >
+                                    {dictate.phase === 'recording' ? (
+                                        <Square className="fill-current" />
+                                    ) : dictate.phase === 'transcribing' ? (
+                                        <LoaderCircle className="animate-spin motion-reduce:animate-none" />
+                                    ) : (
+                                        <Mic />
+                                    )}
+                                </IconButton>
+                            )}
+                            {live && !value && dictate.phase === 'idle' ? (
+                                live
+                            ) : (
+                                <IconButton
+                                    title="Send message"
+                                    tone="primary"
+                                    className="rounded-full"
+                                    disabled={disabled}
+                                    onClick={() => {
+                                        setMenu(false);
+                                        send();
+                                    }}
+                                >
+                                    <ArrowUp />
+                                </IconButton>
+                            )}
+                        </div>
                         {queue && !disabled && (
                             <div
                                 className="relative"

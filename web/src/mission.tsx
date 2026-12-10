@@ -32,6 +32,8 @@ import { When } from './components/time';
 import { Working } from './work';
 import { composerPlaceholder, kindOf, nounsFor, placeKey } from './place';
 import { pagePath, placePath, threadPath } from './route';
+import { useDraft } from './drafts';
+import { LiveButton, LiveCall } from './live';
 
 const live = ['working', 'queued', 'interrupted', 'stopping', 'continuing'];
 const desktop = () => window.matchMedia('(min-width:761px)').matches;
@@ -53,8 +55,7 @@ export function Mission({
     overview = false,
     sidePane = false,
 }: any) {
-    const [body, setBody] = useState(''),
-        [picked, setPicked] = useState<any[]>([]),
+    const [picked, setPicked] = useState<any[]>([]),
         [refs, setRefs] = useState<any[]>([]),
         [approved, setApproved] = useState(''),
         [settled, setSettled] = useState(''),
@@ -66,6 +67,8 @@ export function Mission({
     const [side, setSide] = useState('');
     const [invite, setInvite] = useState('');
     const tid = t.thread.id;
+    const [body, setBody] = useDraft('thread:' + tid);
+    const [call, setCall] = useState<{ id: string; name: string } | null>(null);
     const kind = kindOf(m);
     const nouns = nounsFor(m);
     const chat = kind !== 'mission';
@@ -73,7 +76,7 @@ export function Mission({
     const writable = t.thread.kind !== 'external' && (!chat || t.thread.creator === me.id);
     const openThread = (thread: { id: string; kind?: string }) => nav(threadPath(m, thread));
     useEffect(() => {
-        setBody('');
+        setCall(null);
         setPicked([]);
         setRefs([]);
         setApproved('');
@@ -136,6 +139,13 @@ export function Mission({
         .filter((x: any) => x.kind === 'agent' && !sessionAgents.some((p: any) => p.id === x.id))
         .map((x: any) => ({ ...x, ...held[x.id] }));
     const active = t.runs.filter((r: any) => live.includes(r.status));
+    // Live voice reaches the agents taking part here, while they aren't already working
+    const talkers = all.voice?.provider
+        ? sessionAgents.map((a: any) => ({
+              ...a,
+              busy: t.runs.some((r: any) => r.agent === a.id && [...live, 'waiting'].includes(r.status)),
+          }))
+        : [];
     const observed = useRef('');
     useEffect(() => {
         const latest = active[0]?.id;
@@ -632,194 +642,207 @@ export function Mission({
                                       : 'Send a message or mention an agent in this mission.'
                             }
                         />
-                        {writable && (
-                            <ChatComposer
-                                placeholder={composerPlaceholder(m, t.thread, agentName)}
-                                value={body}
-                                disabled={busy || !body.trim() || !writable || needsConfirm}
-                                suggestions={candidates}
-                                mentions={kind !== 'bot'}
-                                insertPrefix={(prefix) =>
-                                    setBody(
-                                        (current) =>
-                                            current + (current && !current.endsWith(' ') ? ' ' : '') + prefix,
-                                    )
-                                }
-                                change={setBody}
-                                send={() => send()}
-                                queue={steer ? () => send(false) : undefined}
-                                options={
-                                    <>
-                                        <IconButton
-                                            title={'Attach repository to ' + nouns.place}
-                                            onClick={() => attach()}
-                                        >
-                                            <GitBranch />
-                                        </IconButton>
-                                        <ModelPicker
-                                            key={tid}
-                                            thread={tid}
-                                            models={all.models}
-                                            agents={[...sessionAgents, ...joining]}
-                                            mentioned={addressed.map((p) => p.id)}
-                                            held={joining.map((x) => x.id)}
-                                            hold={(agent, choice) =>
-                                                setHeld((c) => ({ ...c, [agent]: choice }))
-                                            }
-                                            changed={refresh}
-                                        />
-                                        {!!sides.length && (
-                                            <select
-                                                aria-label="Side chats"
-                                                className="rounded-control bg-transparent px-2 py-1 text-[13px] text-muted hover:bg-hover"
-                                                value={side}
-                                                onChange={(e) => setSide(e.target.value)}
-                                            >
-                                                <option value="">Side chats</option>
-                                                {sides.map((x) => (
-                                                    <option value={x.id} key={x.id}>
-                                                        {x.title}
-                                                    </option>
-                                                ))}
-                                            </select>
-                                        )}
-                                    </>
-                                }
-                                pick={(item) => {
-                                    const str = item.display || '@' + item.name;
-                                    setBody(body.slice(0, body.lastIndexOf(suggest![1])) + str + ' ');
-                                    if (item.display) setRefs([...refs, item]);
-                                    else setPicked([...picked, item]);
-                                }}
-                                footer={!m.private && 'Admins and invited users can see all messages.'}
-                            >
-                                {shareNotice}
-                                {(t.requests || [])
-                                    .filter((q: any) => q.dispatcher === me.id)
-                                    .map((q: any) => (
-                                        <AccessRequest
-                                            key={q.id}
-                                            request={q}
-                                            label={label}
-                                            decide={(decision) =>
-                                                act('access.decide', { request: q.id, decision })
-                                            }
-                                        />
-                                    ))}
-                                {t.held && (
-                                    <Notice>
-                                        Loop budget reached.
-                                        <Button
-                                            onClick={() =>
-                                                act('loop.continue', { thread: tid, message: t.held })
-                                            }
-                                        >
-                                            Allow next message
-                                        </Button>
-                                    </Notice>
-                                )}
-                                {!chat &&
-                                    active
-                                        .filter(
-                                            (r: any) => !t.messages.some((msg: any) => msg.id === r.trigger),
+                        {call ? (
+                            <LiveCall thread={tid} agent={call} end={() => setCall(null)} />
+                        ) : (
+                            writable && (
+                                <ChatComposer
+                                    dictation={all.voice?.dictation ? 'thread:' + tid : undefined}
+                                    live={
+                                        talkers.some((a: any) => !a.busy) && (
+                                            <LiveButton agents={talkers} start={setCall} />
                                         )
-                                        .map((r: any) => (
-                                            <Button key={r.id} onClick={() => setRun(r.id)}>
-                                                <Activity />
-                                                {r.agent_name || r.name || 'Agent'} is working
-                                            </Button>
-                                        ))}
-                                {(m.git_requests || []).map((remote: string) => (
-                                    <Notice key={remote}>
-                                        <span>
-                                            Git read access requested for <b>{remote}</b>{' '}
-                                            <TransportLabel url={remote} />
-                                        </span>
-                                        <details className="open:basis-full [&>summary]:inline-flex [&>summary>svg]:size-4 [&>span]:mt-1 [&>span]:block [&>span]:rounded-control [&>span]:bg-sidebar [&>span]:p-2">
-                                            <summary
-                                                title={gitRequestHelp}
-                                                aria-label="About this repository request"
+                                    }
+                                    placeholder={composerPlaceholder(m, t.thread, agentName)}
+                                    value={body}
+                                    disabled={busy || !body.trim() || !writable || needsConfirm}
+                                    suggestions={candidates}
+                                    mentions={kind !== 'bot'}
+                                    insertPrefix={(prefix) =>
+                                        setBody(
+                                            (current) =>
+                                                current +
+                                                (current && !current.endsWith(' ') ? ' ' : '') +
+                                                prefix,
+                                        )
+                                    }
+                                    change={setBody}
+                                    send={() => send()}
+                                    queue={steer ? () => send(false) : undefined}
+                                    options={
+                                        <>
+                                            <IconButton
+                                                title={'Attach repository to ' + nouns.place}
+                                                onClick={() => attach()}
                                             >
-                                                <Info />
-                                            </summary>
-                                            <span>{gitRequestHelp}</span>
-                                        </details>
-                                        <Button onClick={() => attach(remote)}>
-                                            Add to {nouns.place} (read-only)
-                                        </Button>
-                                        <Button
-                                            onClick={() => act('repo.dismiss', { mission: m.id, remote })}
-                                        >
-                                            Dismiss
-                                        </Button>
-                                    </Notice>
-                                ))}
-                                {[...m.repos, ...(m.read_only_repos || [])]
-                                    .filter((r: any) => r.needs_transfer)
-                                    .map((r: any) => (
+                                                <GitBranch />
+                                            </IconButton>
+                                            <ModelPicker
+                                                key={tid}
+                                                thread={tid}
+                                                models={all.models}
+                                                agents={[...sessionAgents, ...joining]}
+                                                mentioned={addressed.map((p) => p.id)}
+                                                held={joining.map((x) => x.id)}
+                                                hold={(agent, choice) =>
+                                                    setHeld((c) => ({ ...c, [agent]: choice }))
+                                                }
+                                                changed={refresh}
+                                            />
+                                            {!!sides.length && (
+                                                <select
+                                                    aria-label="Side chats"
+                                                    className="rounded-control bg-transparent px-2 py-1 text-[13px] text-muted hover:bg-hover"
+                                                    value={side}
+                                                    onChange={(e) => setSide(e.target.value)}
+                                                >
+                                                    <option value="">Side chats</option>
+                                                    {sides.map((x) => (
+                                                        <option value={x.id} key={x.id}>
+                                                            {x.title}
+                                                        </option>
+                                                    ))}
+                                                </select>
+                                            )}
+                                        </>
+                                    }
+                                    pick={(item) => {
+                                        const str = item.display || '@' + item.name;
+                                        setBody(body.slice(0, body.lastIndexOf(suggest![1])) + str + ' ');
+                                        if (item.display) setRefs([...refs, item]);
+                                        else setPicked([...picked, item]);
+                                    }}
+                                    footer={!m.private && 'Admins and invited users can see all messages.'}
+                                >
+                                    {shareNotice}
+                                    {(t.requests || [])
+                                        .filter((q: any) => q.dispatcher === me.id)
+                                        .map((q: any) => (
+                                            <AccessRequest
+                                                key={q.id}
+                                                request={q}
+                                                label={label}
+                                                decide={(decision) =>
+                                                    act('access.decide', { request: q.id, decision })
+                                                }
+                                            />
+                                        ))}
+                                    {t.held && (
+                                        <Notice>
+                                            Loop budget reached.
+                                            <Button
+                                                onClick={() =>
+                                                    act('loop.continue', { thread: tid, message: t.held })
+                                                }
+                                            >
+                                                Allow next message
+                                            </Button>
+                                        </Notice>
+                                    )}
+                                    {!chat &&
+                                        active
+                                            .filter(
+                                                (r: any) =>
+                                                    !t.messages.some((msg: any) => msg.id === r.trigger),
+                                            )
+                                            .map((r: any) => (
+                                                <Button key={r.id} onClick={() => setRun(r.id)}>
+                                                    <Activity />
+                                                    {r.agent_name || r.name || 'Agent'} is working
+                                                </Button>
+                                            ))}
+                                    {(m.git_requests || []).map((remote: string) => (
+                                        <Notice key={remote}>
+                                            <span>
+                                                Git read access requested for <b>{remote}</b>{' '}
+                                                <TransportLabel url={remote} />
+                                            </span>
+                                            <details className="open:basis-full [&>summary]:inline-flex [&>summary>svg]:size-4 [&>span]:mt-1 [&>span]:block [&>span]:rounded-control [&>span]:bg-sidebar [&>span]:p-2">
+                                                <summary
+                                                    title={gitRequestHelp}
+                                                    aria-label="About this repository request"
+                                                >
+                                                    <Info />
+                                                </summary>
+                                                <span>{gitRequestHelp}</span>
+                                            </details>
+                                            <Button onClick={() => attach(remote)}>
+                                                Add to {nouns.place} (read-only)
+                                            </Button>
+                                            <Button
+                                                onClick={() => act('repo.dismiss', { mission: m.id, remote })}
+                                            >
+                                                Dismiss
+                                            </Button>
+                                        </Notice>
+                                    ))}
+                                    {[...m.repos, ...(m.read_only_repos || [])]
+                                        .filter((r: any) => r.needs_transfer)
+                                        .map((r: any) => (
+                                            <Notice tone="warning" key={r.name}>
+                                                <GitBranch />
+                                                <span>
+                                                    Hosted Git access paused for{' '}
+                                                    <b>{r.read_only ? r.remote : r.name}</b>.
+                                                </span>
+                                                <Button onClick={() => takeOver(r)}>Take over</Button>
+                                            </Notice>
+                                        ))}
+                                    {conflicts.map((r: any) => (
                                         <Notice tone="warning" key={r.name}>
                                             <GitBranch />
                                             <span>
-                                                Hosted Git access paused for{' '}
-                                                <b>{r.read_only ? r.remote : r.name}</b>.
+                                                <b>{r.name}</b> · {r.status.state}
                                             </span>
-                                            <Button onClick={() => takeOver(r)}>Take over</Button>
+                                            <Button onClick={() => act('repo.sync', { mission: m.id })}>
+                                                Refresh
+                                            </Button>
+                                            {(r.status.dirty || r.status.state === 'diverged') &&
+                                                r.status.state !== 'unresolved merge' && (
+                                                    <Button onClick={() => wip(r, true)}>
+                                                        Commit to WIP branch
+                                                    </Button>
+                                                )}
                                         </Notice>
                                     ))}
-                                {conflicts.map((r: any) => (
-                                    <Notice tone="warning" key={r.name}>
-                                        <GitBranch />
-                                        <span>
-                                            <b>{r.name}</b> · {r.status.state}
-                                        </span>
-                                        <Button onClick={() => act('repo.sync', { mission: m.id })}>
-                                            Refresh
-                                        </Button>
-                                        {(r.status.dirty || r.status.state === 'diverged') &&
-                                            r.status.state !== 'unresolved merge' && (
-                                                <Button onClick={() => wip(r, true)}>
-                                                    Commit to WIP branch
-                                                </Button>
-                                            )}
-                                    </Notice>
-                                ))}
-                                {needsConfirm || (confirm && settled !== newcomers) ? (
-                                    <Notice data-leaving={confirm || undefined}>
-                                        <Users />
-                                        <span>
-                                            Give {fresh.map((x: any) => x.name).join(', ')} access to the
-                                            entire {nouns.place} history?
-                                            {fresh.some((x: any) => x.private) &&
-                                                ` Everyone in this ${nouns.place} will also be able to use the invited private agent and any secrets the agent has.`}
-                                        </span>
-                                        <Button disabled={confirm} onClick={() => setApproved(newcomers)}>
-                                            {confirm ? (
-                                                <>
-                                                    <Check />
-                                                    Approved
-                                                </>
-                                            ) : m.private && fresh.some((p) => p.kind !== 'agent') ? (
-                                                'Make non-private and invite'
-                                            ) : (
-                                                'Approve'
-                                            )}
-                                        </Button>
-                                    </Notice>
-                                ) : null}
-                                {addedAgent && (
-                                    <Notice>
-                                        This {label} will include multiple agents. You can also start a
-                                        separate {label}.
-                                    </Notice>
-                                )}
-                                {links.length > 0 && (
-                                    <Notice>
-                                        Referenced context can be shared with all current and future{' '}
-                                        {nouns.place} members.
-                                    </Notice>
-                                )}
-                                {error && <FieldError>{error}</FieldError>}
-                            </ChatComposer>
+                                    {needsConfirm || (confirm && settled !== newcomers) ? (
+                                        <Notice data-leaving={confirm || undefined}>
+                                            <Users />
+                                            <span>
+                                                Give {fresh.map((x: any) => x.name).join(', ')} access to the
+                                                entire {nouns.place} history?
+                                                {fresh.some((x: any) => x.private) &&
+                                                    ` Everyone in this ${nouns.place} will also be able to use the invited private agent and any secrets the agent has.`}
+                                            </span>
+                                            <Button disabled={confirm} onClick={() => setApproved(newcomers)}>
+                                                {confirm ? (
+                                                    <>
+                                                        <Check />
+                                                        Approved
+                                                    </>
+                                                ) : m.private && fresh.some((p) => p.kind !== 'agent') ? (
+                                                    'Make non-private and invite'
+                                                ) : (
+                                                    'Approve'
+                                                )}
+                                            </Button>
+                                        </Notice>
+                                    ) : null}
+                                    {addedAgent && (
+                                        <Notice>
+                                            This {label} will include multiple agents. You can also start a
+                                            separate {label}.
+                                        </Notice>
+                                    )}
+                                    {links.length > 0 && (
+                                        <Notice>
+                                            Referenced context can be shared with all current and future{' '}
+                                            {nouns.place} members.
+                                        </Notice>
+                                    )}
+                                    {error && <FieldError>{error}</FieldError>}
+                                </ChatComposer>
+                            )
                         )}
                         {!writable && kind === 'workspace' && !sidePane && (
                             <div className="safe-x safe-bottom flex justify-center pt-2">
@@ -841,7 +864,13 @@ export function Mission({
                 />
             )}
             {run && !chat ? (
-                <Working key={run} id={run} close={() => setRun('')} refresh={refresh} />
+                <Working
+                    key={run}
+                    id={run}
+                    close={() => setRun('')}
+                    refresh={refresh}
+                    dictation={all.voice?.dictation}
+                />
             ) : (
                 details && (
                     <MissionDetails

@@ -1,6 +1,7 @@
 import { ChatComposer } from './chat';
 import { FieldError, Panel, PanelBody, PanelHeader } from './components/layout';
 import { useEffect, useState } from 'react';
+import { useDraft } from './drafts';
 import { ChevronRight, CircleHelp, OctagonPause, PanelRightClose, Sparkles } from 'lucide-react';
 import { api } from './api';
 import { IconButton, Actions, Button, Input, FieldLabel } from './components/controls';
@@ -91,9 +92,9 @@ function Questions({ q, run, changed }: any) {
         </form>
     );
 }
-export function Working({ id, close, tick, refresh }: any) {
+export function Working({ id, close, tick, refresh, dictation }: any) {
+    const [body, setBody] = useDraft('run:' + id);
     const [run, setRun] = useState<any>(null),
-        [body, setBody] = useState(''),
         [error, setError] = useState(''),
         [busy, setBusy] = useState(false);
     async function load() {
@@ -167,6 +168,7 @@ export function Working({ id, close, tick, refresh }: any) {
             </PanelBody>
             {active && (
                 <ChatComposer
+                    dictation={dictation ? 'run:' + id : undefined}
                     placeholder={'Steer @' + run.name + '…'}
                     value={body}
                     change={setBody}

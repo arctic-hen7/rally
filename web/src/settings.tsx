@@ -1,12 +1,12 @@
 import { useState, useEffect } from 'react';
-import { Bell, KeyRound, Plus, Users } from 'lucide-react';
+import { AudioLines, Bell, Check, KeyRound, Plus, Users } from 'lucide-react';
 import { api, type Data } from './api';
 import { choice, options, required, type Form } from './forms';
 import { GitConnections } from './git-connections';
 import { GitRoutes } from './git-routing';
 import { ModelSettings } from './access';
 import { Avatar, StatusDot } from './components/identity';
-import { Actions, Button, CheckLabel, Select } from './components/controls';
+import { Actions, Button, CheckLabel, FieldLabel, Input, Select } from './components/controls';
 import { Page, Section, SettingRow, TopBar } from './components/layout';
 
 const accountRoles = [
@@ -82,6 +82,7 @@ export function SettingsPage({
                 <GitConnections revision={revision} edit={edit} />
                 {(user.owner || user.admin) && <GitRoutes edit={edit} revision={revision} />}
                 {(user.owner || user.admin) && <ModelSettings />}
+                {(user.owner || user.admin) && <VoiceSettings voice={data.voice} act={act} />}
                 <Section title="Account">
                     <SettingRow>
                         <Avatar name={user.name} />
@@ -315,5 +316,88 @@ export function SettingsPage({
                 )}
             </Page>
         </>
+    );
+}
+
+// Realtime voice providers; others join this list as Rally supports them
+const voiceProviders = [{ id: 'openai', name: 'OpenAI', model: 'GPT-Live-1.1' }];
+
+function VoiceSettings({ voice, act }: { voice: Data; act: (op: string, data: Data) => Promise<unknown> }) {
+    const [provider, setProvider] = useState(voice.provider ?? voiceProviders[0].id),
+        [key, setKey] = useState(''),
+        [message, setMessage] = useState('');
+    const configured = voice.provider === provider;
+    async function save(change: Data, done: string) {
+        setMessage('');
+        if (await act('voice.settings', change)) {
+            setKey('');
+            setMessage(done);
+        }
+    }
+    return (
+        <Section title="Live voice">
+            <p>
+                Talk with agents in real time. A voice model holds the conversation and hands work to the
+                agent.
+            </p>
+            <div role="radiogroup" aria-label="Voice provider" className="grid gap-2 sm:grid-cols-2">
+                {voiceProviders.map((p) => (
+                    <button
+                        key={p.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={provider === p.id}
+                        onClick={() => setProvider(p.id)}
+                        className="flex items-center gap-3 rounded-panel border border-control bg-elevated p-3 text-left transition-colors hover:bg-hover aria-checked:border-accent aria-checked:bg-selection"
+                    >
+                        <AudioLines className="size-5 shrink-0 text-accent" />
+                        <span className="grid min-w-0 flex-1">
+                            <strong className="text-sm text-ink">{p.name}</strong>
+                            <small className="text-muted">{p.model}</small>
+                        </span>
+                        {provider === p.id && <Check className="size-4 text-accent" />}
+                    </button>
+                ))}
+                <div className="flex items-center rounded-panel border border-dashed border-line p-3 text-muted">
+                    More providers coming soon
+                </div>
+            </div>
+            <form
+                className="grid min-w-0 max-w-xl gap-3"
+                onSubmit={(e) => {
+                    e.preventDefault();
+                    save({ provider, key }, 'Saved.');
+                }}
+            >
+                <FieldLabel>
+                    API key
+                    <Input
+                        type="password"
+                        autoComplete="off"
+                        required
+                        value={key}
+                        placeholder={configured ? 'Saved · enter a new key to replace it' : 'sk-…'}
+                        onChange={(e) => setKey(e.target.value)}
+                    />
+                </FieldLabel>
+                <Actions>
+                    <Button type="submit" disabled={!key}>
+                        <KeyRound />
+                        {configured ? 'Replace key' : 'Save key'}
+                    </Button>
+                    {voice.provider && (
+                        <Button tone="danger" onClick={() => save({ provider: null }, 'Live voice is off.')}>
+                            Turn off live voice
+                        </Button>
+                    )}
+                </Actions>
+                {message && <small role="status">{message}</small>}
+                {!voice.dictation && (
+                    <small className="text-muted">
+                        Dictation needs the harness to be signed in with an API key or a ChatGPT account.
+                    </small>
+                )}
+            </form>
+        </Section>
     );
 }
