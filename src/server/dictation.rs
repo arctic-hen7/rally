@@ -120,23 +120,25 @@ fn normalise(samples: &mut [i16]) {
     }
 }
 
-/// Splits a recording into clips no longer than `max`, cutting at the quietest moment near each limit.
+/// Splits a recording into clips no longer than `max`, cutting in the quietest pause near each limit.
 fn split(samples: &[i16], rate: u32, max: Duration) -> Vec<&[i16]> {
     let limit = (max.as_secs_f64() * rate as f64) as usize;
-    let frame = (rate / 10) as usize;
-    let energy = |at: usize, rest: &[i16]| -> u64 {
-        rest[at..at + frame]
-            .iter()
-            .map(|&s| (s as i64 * s as i64) as u64)
-            .sum()
-    };
+    // A pause between sentences lasts a few hundred milliseconds, unlike the gaps inside words
+    let window = (rate as usize) * 3 / 10;
+    let step = (rate as usize) / 20;
     let mut clips = vec![];
     let mut rest = samples;
     while rest.len() > limit {
-        let cut = (limit * 3 / 4..limit - frame)
-            .step_by(frame)
-            .min_by_key(|&at| energy(at, rest))
-            .map_or(limit, |at| at + frame / 2);
+        let energy = |at: usize| -> u64 {
+            rest[at..at + window]
+                .iter()
+                .map(|&s| (s as i64 * s as i64) as u64)
+                .sum()
+        };
+        let cut = (limit * 3 / 4..limit - window)
+            .step_by(step)
+            .min_by_key(|&at| energy(at))
+            .map_or(limit, |at| at + window / 2);
         let (clip, tail) = rest.split_at(cut);
         clips.push(clip);
         rest = tail;
