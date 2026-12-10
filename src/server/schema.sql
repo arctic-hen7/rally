@@ -294,3 +294,16 @@ ALTER TABLE sessions ADD COLUMN IF NOT EXISTS fork_path text;
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS rollout text;
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS routine_dispatch boolean NOT NULL DEFAULT false;
 ALTER TABLE threads ADD COLUMN IF NOT EXISTS native_titled boolean NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS voice_settings (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton), provider text NOT NULL, credential bytea NOT NULL
+);
+CREATE TABLE IF NOT EXISTS voice_calls (
+    id text PRIMARY KEY, thread text NOT NULL REFERENCES threads, agent text NOT NULL REFERENCES agents,
+    person text NOT NULL REFERENCES people, active boolean NOT NULL DEFAULT true, created timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS voice_call_agent ON voice_calls(thread,agent) WHERE active;
+CREATE TABLE IF NOT EXISTS voice_delegations (
+    call text REFERENCES voice_calls, id text NOT NULL, run text NOT NULL REFERENCES runs, result text,
+    delivered boolean NOT NULL DEFAULT false, PRIMARY KEY(call,id)
+);
+CREATE INDEX IF NOT EXISTS voice_delegation_run ON voice_delegations(run);

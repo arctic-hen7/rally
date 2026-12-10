@@ -4,11 +4,13 @@ mod catalog;
 mod chat;
 mod connections;
 mod conversations;
+mod dictation;
 mod engine;
 mod git;
+pub mod harness;
 mod notify;
+mod openai;
 mod policy;
-pub mod provider;
 mod routines;
 mod routing;
 mod runtime;
@@ -16,8 +18,9 @@ mod search;
 mod secrets;
 mod skills;
 mod triggers;
+mod voice;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, State},
@@ -25,21 +28,22 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
+use harness::{Harness, Launch, Lease, Protocol};
 use rally_teams::{field, id, opt};
 use serde_json::{Value, json};
 use sqlx::{PgPool, Row};
-use std::{path::PathBuf, sync::Arc};
+use std::{io::Write, path::PathBuf, sync::Arc};
 use tokio::sync::{Mutex, broadcast, watch};
 use tower_http::services::{ServeDir, ServeFile};
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    provider::start().await
+    harness::codex::start().await
 }
 
 #[derive(Clone)]
 pub struct App {
-    provider: Arc<provider::Provider>,
+    harness: Arc<harness::Installed>,
     secret_key: Arc<ring::aead::LessSafeKey>,
     db: PgPool,
     http: reqwest::Client,
@@ -54,6 +58,7 @@ pub struct App {
     model: Option<model2vec_rs::model::StaticModel>,
     // The harness's model catalogue, kept warm by `runtime::catalogue`
     models: Arc<std::sync::RwLock<Value>>,
+    calls: voice::Calls,
 }
 
 #[derive(Clone)]
@@ -99,6 +104,17 @@ pub type ApiResult = std::result::Result<Response, Error>;
 
 pub fn var(key: &str, default: &str) -> String {
     std::env::var(key).unwrap_or_else(|_| default.to_string())
+}
+
+/// Atomically replaces `path` with `bytes`, readable only by this user.
+pub fn write_private(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
+    let parent = path.parent().context("Missing file parent")?;
+    std::fs::create_dir_all(parent)?;
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    file.write_all(bytes)?;
+    file.as_file().sync_all()?;
+    file.persist(path)?;
+    Ok(())
 }
 
 async fn rows(db: &PgPool, sql: &str, args: &[&str]) -> Result<Value> {
@@ -229,9 +245,10 @@ async fn rpc(
                     .fetch_one(&app.db)
                     .await?
             };
-            json!({"model":row.get::<String,_>("small_model"),"loop_budget":row.get::<i32,_>("loop_budget"),"provider":app.provider.status()})
+            json!({"model":row.get::<String,_>("small_model"),"loop_budget":row.get::<i32,_>("loop_budget"),"provider":app.harness.status()})
         }
         s if s.starts_with("secrets.") => secrets::call(&app, &a, s, &data).await?,
+        s if s.starts_with("voice.") => voice::call(&app, &a, s, &data).await?,
         "resource.privacy" => access::privacy(&app, &a, &data).await?,
         "whoami" => {
             json!({"id":a.uid,"name":a.name,"owner":a.owner,"admin":a.admin,"run":a.run,"routine":a.routine})
@@ -292,7 +309,7 @@ async fn live(State(app): State<App>, headers: HeaderMap) -> ApiResult {
         .into_response())
 }
 
-pub async fn serve(provider: Arc<provider::Provider>) -> Result<()> {
+pub async fn serve(harness: Arc<harness::Installed>) -> Result<()> {
     let db = sqlx::postgres::PgPoolOptions::new()
         .max_connections(24)
         .connect(&std::env::var("DATABASE_URL")?)
@@ -320,17 +337,17 @@ pub async fn serve(provider: Arc<provider::Provider>) -> Result<()> {
         .map(|dir| model2vec_rs::model::StaticModel::from_pretrained(dir, None, Some(true), None))
         .transpose()?;
     let has_secrets: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM scoped_secrets UNION ALL SELECT 1 FROM git_connections)",
+        "SELECT EXISTS(SELECT 1 FROM scoped_secrets UNION ALL SELECT 1 FROM git_connections UNION ALL SELECT 1 FROM voice_settings)",
     )
     .fetch_one(&db)
     .await?;
-    provider::write_private(
+    write_private(
         &root.join("codex/runtime-config.toml"),
-        provider.config.as_bytes(),
+        harness.config.as_bytes(),
     )?;
     let app = App {
         secret_key: Arc::new(secrets::load_key(&root, has_secrets)?),
-        provider,
+        harness,
         db,
         http: reqwest::Client::new(),
         root: root.canonicalize()?,
@@ -345,7 +362,9 @@ pub async fn serve(provider: Arc<provider::Provider>) -> Result<()> {
         skill_lock: Default::default(),
         model,
         models: Arc::new(std::sync::RwLock::new(json!([]))),
+        calls: Default::default(),
     };
+    voice::recover(&app).await?;
     let assets = PathBuf::from(var("RALLY_WEB_DIR", "web/dist"));
     let router = Router::new()
         .route("/health", get(|| async { "ok" }))
@@ -353,7 +372,11 @@ pub async fn serve(provider: Arc<provider::Provider>) -> Result<()> {
         .route("/auth/oidc/start", get(auth::oidc_start))
         .route("/auth/oidc/callback", get(auth::oidc_callback))
         .route("/api/{op}", post(rpc))
-        .route("/internal/codex/refresh", post(provider::refresh))
+        .route(
+            "/api/dictation",
+            post(dictation::transcribe).layer(DefaultBodyLimit::max(dictation::LIMIT)),
+        )
+        .route("/internal/codex/refresh", post(harness::codex::refresh))
         .route(
             "/git/{scope}/{name}/{*operation}",
             get(connections::proxy).post(connections::proxy),

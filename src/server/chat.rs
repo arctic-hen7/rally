@@ -5,7 +5,7 @@ fn strings(v: &Value) -> impl Iterator<Item = &str> {
     v.as_array().into_iter().flatten().filter_map(Value::as_str)
 }
 
-async fn message(
+pub(super) async fn message(
     tx: &mut Transaction<'_, Postgres>,
     tid: &str,
     author: &str,
@@ -433,7 +433,19 @@ pub async fn finish(app: &App, rid: &str, status: &str, body: &str) -> Result<()
             return Ok(());
         }
     }
-    let msg = if status == "done" && !body.is_empty() {
+    // A live call speaks the result instead, and posts it if the call ends first
+    let spoken = sqlx::query("UPDATE voice_delegations d SET result=$2 FROM voice_calls c WHERE d.run=$1 AND c.id=d.call AND c.active")
+        .bind(rid)
+        .bind(match status {
+            "done" => body.to_owned(),
+            "failed" => format!("The work failed: {body}"),
+            _ => "The work was stopped.".to_owned(),
+        })
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
+        > 0;
+    let msg = if status == "done" && !body.is_empty() && !spoken {
         message(&mut tx, tid, name, r.get("agent"), "agent", body, Some(rid)).await?
     } else {
         None

@@ -9,13 +9,81 @@ use tokio::{
     task::JoinSet,
 };
 
-struct Wire {
+/// A running harness process and the line-delimited JSON-RPC channel to it.
+pub(super) struct Wire {
+    app: App,
+    child: tokio::process::Child,
     input: ChildStdin,
     lines: Lines<BufReader<ChildStdout>>,
     next: i64,
-    auth: Option<(App, String, Value)>,
+    lease: Lease,
+    errors: tokio::task::JoinHandle<String>,
 }
 impl Wire {
+    /// Starts `launch` in `workspace` with credentials prepared in `home`.
+    pub(super) fn start(
+        app: &App,
+        workspace: &Path,
+        home: &Path,
+        launch: Launch,
+        env: Vec<(String, String)>,
+        name: Option<&str>,
+    ) -> Result<Self> {
+        let lease = app.harness.prepare(app, home, launch.protocol)?;
+        let mut env = [environment()?, env].concat();
+        env.extend(lease.env.clone());
+        let args: Vec<&str> = launch.args.iter().map(String::as_str).collect();
+        let mut cmd = engine::command(
+            app,
+            workspace,
+            Some(home),
+            &env,
+            name,
+            &launch.program,
+            &args,
+        )?;
+        cmd.stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let mut child = cmd.spawn()?;
+        let stderr = child.stderr.take().unwrap();
+        let errors = tokio::spawn(async move {
+            let mut tail = String::new();
+            let mut lines = BufReader::new(stderr).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                if !line.is_empty() {
+                    tail = line.chars().take(640).collect();
+                }
+            }
+            tail
+        });
+        Ok(Self {
+            app: app.clone(),
+            input: child.stdin.take().unwrap(),
+            lines: BufReader::new(child.stdout.take().unwrap()).lines(),
+            child,
+            next: 0,
+            lease,
+            errors,
+        })
+    }
+    /// Stops the process and returns the last line it wrote to stderr.
+    pub(super) async fn finish(mut self, name: Option<&str>) -> String {
+        drop(self.input);
+        if let Some(name) = name
+            && !engine::local()
+        {
+            engine::stop(name).await;
+        }
+        if tokio::time::timeout(Duration::from_secs(3), self.child.wait())
+            .await
+            .is_err()
+        {
+            let _ = self.child.kill().await;
+        }
+        self.errors.await.unwrap_or_default()
+    }
     async fn send(&mut self, data: Value) -> Result<()> {
         let mut line = serde_json::to_vec(&data)?;
         line.push(b'\n');
@@ -39,12 +107,23 @@ impl Wire {
         Ok(serde_json::from_str(&line)?)
     }
     async fn refresh(&mut self, message: &Value) -> Result<()> {
-        let (app, ticket, _) = self.auth.as_ref().context("Unexpected refresh request")?;
-        let tokens = provider::refresh_tokens(app, ticket).await?;
-        let reply = provider::native_tokens(&tokens)?;
+        let reply = self
+            .app
+            .harness
+            .refresh(&self.app, &self.lease.ticket)
+            .await?;
         self.send(json!({"id":message["id"],"result":reply})).await
     }
-    async fn call(&mut self, method: &str, params: Value) -> Result<Value> {
+    /// Opens an app-server conversation, logging in when the lease carries credentials.
+    pub(super) async fn initialize(&mut self) -> Result<()> {
+        self.call("initialize",json!({"clientInfo":{"name":"rally","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":true}})).await?;
+        self.send(json!({"method":"initialized"})).await?;
+        if let Some(login) = self.lease.login.clone() {
+            self.call("account/login/start", login).await?;
+        }
+        Ok(())
+    }
+    pub(super) async fn call(&mut self, method: &str, params: Value) -> Result<Value> {
         let id = self.request(method, params).await?;
         tokio::time::timeout(Duration::from_secs(75), async {
             loop {
@@ -84,27 +163,19 @@ pub async fn small_model(
         .fetch_one(&app.db)
         .await?;
     let home = tempfile::TempDir::new_in(&app.root)?;
-    let lease = app.provider.prepare(app, home.path(), false)?;
+    let launch = app.harness.prompt(&model, prompt);
+    let lease = app.harness.prepare(app, home.path(), launch.protocol)?;
     let mut env = environment()?;
     env.extend(variables);
     env.extend(lease.env.clone());
-    let args = [
-        "exec",
-        "--ephemeral",
-        "--skip-git-repo-check",
-        "--sandbox",
-        "read-only",
-        "--model",
-        &model,
-        prompt,
-    ];
+    let args: Vec<&str> = launch.args.iter().map(String::as_str).collect();
     let cmd = engine::command(
         app,
         root,
         Some(home.path()),
         &env,
         None,
-        &var("RALLY_CODEX", "codex"),
+        &launch.program,
         &args,
     )?;
     engine::output(cmd).await
@@ -113,14 +184,11 @@ pub async fn small_model(
 /// Refresh the harness's model catalogue now and then, so pickers read a warm cache
 pub async fn catalogue(app: App) -> Result<()> {
     let mut shutdown = app.shutdown.clone();
-    // ACP adapters choose models per session rather than through a catalogue
-    if var("RALLY_ADAPTER", "codex") == "acp" {
-        return Ok(());
-    }
     loop {
         tokio::select! {
-            listed = list_models(&app) => match listed {
-                Ok(models) => *app.models.write().unwrap() = models,
+            listed = app.harness.catalogue(&app) => match listed {
+                Ok(Some(models)) => *app.models.write().unwrap() = models,
+                Ok(None) => return Ok(()),
                 Err(e) => eprintln!("Could not refresh the model catalogue: {e:#}"),
             },
             _ = shutdown.changed() => return Ok(()),
@@ -130,68 +198,6 @@ pub async fn catalogue(app: App) -> Result<()> {
             _ = shutdown.changed() => return Ok(()),
         }
     }
-}
-
-async fn list_models(app: &App) -> Result<Value> {
-    let home = tempfile::TempDir::new_in(&app.root)?;
-    let lease = app.provider.prepare(app, home.path(), true)?;
-    let mut env = environment()?;
-    env.extend(lease.env.clone());
-    let program = var("RALLY_CODEX", "codex");
-    let mut cmd = engine::command(
-        app,
-        home.path(),
-        Some(home.path()),
-        &env,
-        None,
-        &program,
-        &["app-server", "--listen", "stdio://"],
-    )?;
-    cmd.stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    let mut child = cmd.spawn()?;
-    let mut w = Wire {
-        input: child.stdin.take().unwrap(),
-        lines: BufReader::new(child.stdout.take().unwrap()).lines(),
-        next: 0,
-        auth: lease
-            .native_login
-            .clone()
-            .map(|v| (app.clone(), lease.ticket.clone(), v)),
-    };
-    w.call("initialize",json!({"clientInfo":{"name":"rally","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":true}})).await?;
-    w.send(json!({"method":"initialized"})).await?;
-    if let Some((_, _, login)) = w.auth.clone() {
-        w.call("account/login/start", login).await?;
-    }
-    let mut models = Vec::new();
-    let mut cursor = Value::Null;
-    loop {
-        let page = w.call("model/list", json!({"cursor": cursor})).await?;
-        for m in page["data"].as_array().into_iter().flatten() {
-            if m["hidden"] == true {
-                continue;
-            }
-            models.push(json!({
-                "id": m["model"],
-                "name": m["displayName"],
-                "description": m["description"],
-                "efforts": m["supportedReasoningEfforts"].as_array().into_iter().flatten()
-                    .map(|e| json!({"id": e["reasoningEffort"], "description": e["description"]}))
-                    .collect::<Vec<_>>(),
-                "effort": m["defaultReasoningEffort"],
-                "default": m["isDefault"],
-            }));
-        }
-        cursor = page["nextCursor"].clone();
-        if cursor.is_null() {
-            break;
-        }
-    }
-    child.kill().await.ok();
-    Ok(json!(models))
 }
 
 pub fn environment() -> Result<Vec<(String, String)>> {
@@ -280,17 +286,18 @@ async fn drive(app: &App, rid: &str, token: &str, resuming: bool) -> Result<()> 
     // Codex discovers skills in its home and loads one only when its description
     // fits the task. Install the run's set once, so an interrupted run keeps it.
     let skills = home.join("skills").join("rally");
-    if tokio::fs::read_to_string(skills.join(".run")).await.ok().as_deref() != Some(rid) {
+    if tokio::fs::read_to_string(skills.join(".run"))
+        .await
+        .ok()
+        .as_deref()
+        != Some(rid)
+    {
         let bundle = super::skills::bundle(app, mid, field(&r, "agent")?).await?;
         let _ = tokio::fs::remove_dir_all(&skills).await;
         rally_teams::materialize_skills(&skills, &bundle)?;
         tokio::fs::write(skills.join(".run"), rid).await?;
     }
-    let acp = var("RALLY_ADAPTER", "codex") == "acp";
-    let lease = app.provider.prepare(app, &home, !acp)?;
-    let mut env = environment()?;
-    env.extend(super::secrets::environment(app, mid, Some(field(&r, "agent")?)).await?);
-    env.extend(lease.env.clone());
+    let mut env = super::secrets::environment(app, mid, Some(field(&r, "agent")?)).await?;
     let git = connections::Lease::new(
         app,
         connections::Scope::Run {
@@ -306,60 +313,16 @@ async fn drive(app: &App, rid: &str, token: &str, resuming: bool) -> Result<()> 
         ("RALLY_THREAD".into(), field(&r, "thread")?.into()),
         ("RALLY_RUN".into(), rid.into()),
     ]);
-    let program = if acp {
-        var("RALLY_ACP", "codex-acp")
-    } else {
-        var("RALLY_CODEX", "codex")
-    };
-    let args: Vec<&str> = if acp {
-        vec![]
-    } else {
-        vec!["app-server", "--listen", "stdio://"]
-    };
     let name = format!("rally-{rid}");
-    let mut cmd = engine::command(app, &root, Some(&home), &env, Some(&name), &program, &args)?;
-    cmd.stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    let mut child = cmd.spawn()?;
-    let errors = child.stderr.take().unwrap();
-    let error_task = tokio::spawn(async move {
-        let mut tail = String::new();
-        let mut lines = BufReader::new(errors).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
-            if !line.is_empty() {
-                tail = line.chars().take(640).collect();
-            }
-        }
-        tail
-    });
-    let mut w = Wire {
-        input: child.stdin.take().unwrap(),
-        lines: BufReader::new(child.stdout.take().unwrap()).lines(),
-        next: 0,
-        auth: lease
-            .native_login
-            .clone()
-            .map(|v| (app.clone(), lease.ticket.clone(), v)),
-    };
+    let launch = app.harness.session();
+    let protocol = launch.protocol;
+    let mut w = Wire::start(app, &root, &home, launch, env, Some(&name))?;
     let mut shutdown = app.shutdown.clone();
     let result = tokio::select! {
-        r=conversation(app,&r,resuming,acp,&mut w,&root,&context)=>r.map(Some),
+        r=conversation(app,&r,resuming,protocol,&mut w,&root,&context)=>r.map(Some),
         _=shutdown.changed()=>Ok(None)
     };
-    drop(w);
-    if !engine::local() {
-        engine::stop(&name).await;
-    }
-    if tokio::time::timeout(Duration::from_secs(3), child.wait())
-        .await
-        .is_err()
-    {
-        let _ = child.kill().await;
-    }
-    let tail = error_task.await.unwrap_or_default();
-    drop(lease);
+    let tail = w.finish(Some(&name)).await;
     let finished = result.map_err(|e| {
         if tail.is_empty() {
             e
@@ -444,7 +407,7 @@ async fn conversation(
     app: &App,
     r: &Value,
     resuming: bool,
-    acp: bool,
+    protocol: Protocol,
     w: &mut Wire,
     root: &Path,
     context: &Path,
@@ -469,6 +432,7 @@ async fn conversation(
     let native = r["native"].as_str();
     let native_id;
     let mut forked = false;
+    let acp = protocol == Protocol::Acp;
     if acp {
         let init=w.call("initialize",json!({"protocolVersion":1,"clientCapabilities":{"elicitation":{"form":{}}},"clientInfo":{"name":"rally","version":env!("CARGO_PKG_VERSION")}})).await?;
         let params = json!({"cwd":cwd,"mcpServers":[],"systemPrompt":{"mode":"append","content":[{"type":"text","text":instructions}]}});
@@ -499,11 +463,7 @@ async fn conversation(
         }
         configure_acp_model(w, &native_id, result, model, effort).await?;
     } else {
-        w.call("initialize",json!({"clientInfo":{"name":"rally","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":true}})).await?;
-        w.send(json!({"method":"initialized"})).await?;
-        if let Some((_, _, login)) = &w.auth {
-            w.call("account/login/start", login.clone()).await?;
-        }
+        w.initialize().await?;
         let sandbox = if engine::local() {
             "workspace-write"
         } else {
@@ -721,13 +681,13 @@ async fn conversation(
                 for input in sqlx::query("SELECT m.id,m.author,m.body,m.native_reply FROM run_inputs i JOIN messages m ON m.id=i.message WHERE i.run=$1 AND NOT i.sent ORDER BY i.id").bind(rid).fetch_all(&app.db).await?{
                     let id:i64=input.get("id");if completed_steers.contains(&id) || steering.values().any(|v|*v==id){continue;}
                     let text=format!("{} steers: {}",input.get::<String,_>("author"),input_text(&input));
-                    let key=steer(w,acp,&native_id,&turn,&text).await?;
+                    let key=protocol.steer(w,&native_id,&turn,&text).await?;
                     steering.insert(key,id);
                 }
                 for q in sqlx::query("SELECT id,request,answer FROM questions WHERE run=$1 AND answer IS NOT NULL AND NOT sent").bind(rid).fetch_all(&app.db).await?{
                     let request:Value=q.get("request");let answer:Value=q.get("answer");
-                    if request.is_null(){steer(w,acp,&native_id,&turn,&format!("Answer to the queued question: {answer}")).await?;}
-                    else {let result=if acp{json!({"action":"accept","content":answer})}else{json!({"answers":answer})};
+                    if request.is_null(){protocol.steer(w,&native_id,&turn,&format!("Answer to the queued question: {answer}")).await?;}
+                    else {let result=protocol.answer(answer);
                         w.send(json!({"jsonrpc":"2.0","id":request,"result":result})).await?;}
                     execute(&app.db,"UPDATE questions SET sent=true WHERE id=$1",&[q.get("id")]).await?;
                 }
@@ -759,15 +719,26 @@ fn input_text(message: &sqlx::postgres::PgRow) -> String {
     }
 }
 
-async fn steer(w: &mut Wire, acp: bool, native: &str, turn: &str, text: &str) -> Result<i64> {
-    if acp {
-        w.request("_session/steering",json!({"sessionId":native,"prompt":[{"type":"text","text":text}],"_meta":{"steering":{"idleBehavior":"promptRequired"}}})).await
-    } else {
-        w.request(
-            "turn/steer",
-            json!({"threadId":native,"expectedTurnId":turn,"input":[{"type":"text","text":text}]}),
-        )
-        .await
+impl Protocol {
+    /// Adds input to the turn in progress.
+    async fn steer(self, w: &mut Wire, native: &str, turn: &str, text: &str) -> Result<i64> {
+        if self == Protocol::Acp {
+            w.request("_session/steering",json!({"sessionId":native,"prompt":[{"type":"text","text":text}],"_meta":{"steering":{"idleBehavior":"promptRequired"}}})).await
+        } else {
+            w.request(
+                "turn/steer",
+                json!({"threadId":native,"expectedTurnId":turn,"input":[{"type":"text","text":text}]}),
+            )
+            .await
+        }
+    }
+    /// The reply to a harness request for user input.
+    fn answer(self, answer: Value) -> Value {
+        if self == Protocol::Acp {
+            json!({"action":"accept","content":answer})
+        } else {
+            json!({"answers":answer})
+        }
     }
 }
 async fn question(

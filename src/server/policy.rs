@@ -54,6 +54,9 @@ const HUMAN_ONLY: &[&str] = &[
     "account.invite",
     "account.service",
     "capture",
+    "voice.settings",
+    "voice.start",
+    "voice.end",
 ];
 fn rule(action: &str) -> Option<Target> {
     ROLES

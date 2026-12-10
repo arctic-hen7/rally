@@ -13,7 +13,7 @@ pub fn load_key(root: &Path, has_secrets: bool) -> Result<LessSafeKey> {
         }
         let mut bytes = [0; 32];
         rand::rngs::OsRng.fill_bytes(&mut bytes);
-        super::provider::write_private(&path, &bytes)?;
+        super::write_private(&path, &bytes)?;
     }
     let key = UnboundKey::new(&AES_256_GCM, &std::fs::read(path)?)
         .map_err(|_| anyhow::anyhow!("Invalid installation secret key"))?;
