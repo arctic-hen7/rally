@@ -1,5 +1,6 @@
-# Every ref is tested. Main publishes amd64 edge images and v-prefixed tags publish releases,
-# each only once its tests pass. See "CI and releases" in docs/development.md.
+# Every ref is tested. Main publishes amd64 edge images and prunes old ones, and v-prefixed
+# tags publish releases, each only once its tests pass. See "CI and releases" in
+# docs/development.md.
 name: Build, test and publish
 on:
   push:
@@ -71,6 +72,8 @@ jobs:
       - run: cargo fmt --all --check && cargo test --locked && cargo build --locked --bins
       - name: Verify each ref's build plan and versions
         run: python3 tests/build_plan.py
+      - name: Verify which images pruning deletes
+        run: python3 tests/prune_images.py
       - name: Verify the distributable CLI crate
         run: cargo package --locked -p rally-cli
       - working-directory: web
@@ -259,6 +262,22 @@ jobs:
               for digest in digests/*/"$component"; do sources+=("$image@$(cat "$digest")"); done
               docker buildx imagetools create "${tags[@]}" "${sources[@]}"
           done
+
+  prune:
+    needs: [plan, promote]
+    if: needs.plan.outputs.channel == 'edge'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Delete images no kept tag needs
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE: ${{ needs.plan.outputs.image }}
+          OWNER_TYPE: ${{ github.event.repository.owner.type }}
+        run: python3 scripts/prune-images.py
 
   crates-io:
     needs: [plan, promote]

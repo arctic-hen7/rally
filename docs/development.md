@@ -99,6 +99,8 @@ The worker image is published once per `runtime/` build context and architecture
 
 Superseded runs on other branches and pull requests are cancelled. On `main`, a running build finishes and the newest waiting commit builds next, so edge keeps up with rapid commits. Edge builds are never published to crates.io or GitHub Releases. To run them, see [Follow unreleased builds](installation.md#follow-unreleased-builds).
 
+After tagging an edge build, `scripts/prune-images.py` deletes the server and worker image versions that no kept tag needs. It keeps every release and channel tag, the newest ten edge builds, the worker build contexts those use, and anything pushed within the last day, which covers builds still in progress. `tests/prune_images.py` covers these rules. If GHCR refuses a deletion, give this repository the Admin role under the package's **Manage Actions access** settings. To list what pruning would delete, run `python3 scripts/prune-images.py --dry-run` with `IMAGE=ghcr.io/arctic-hen7/rally` and a `GITHUB_TOKEN` that can read the packages.
+
 A release produces a standalone `rally-cli-<tag>-<platform>` binary and SHA-256 checksum for each of Linux x86-64, Linux ARM64, Intel Mac and Apple Silicon. Each platform also has a release archive. Linux archives include the server, CLI, web app, worker context and docs. Stable releases also move the `latest` image tags. After the images and crates.io package are published, the workflow attaches the standalone binaries, archives, deployment bundle (`rally-compose.tar.gz`) and checksums to the GitHub release.
 
 ### Cut a release
