@@ -110,7 +110,7 @@ export function MissionDetails({
                                 edit({
                                     title: 'Track a repository',
                                     op: 'repo.add',
-                                    initial: { mission: m.id, branch: 'main' },
+                                    initial: { mission: m.id, remote: '', branch: 'main' },
                                     fields: [
                                         {
                                             key: 'repo',
