@@ -189,7 +189,8 @@ async fn start(app: &App, a: &Actor, d: &Value) -> Result<Value> {
         lines: 0,
         request: None,
         answered: HashSet::new(),
-        reading: None,
+        covering: None,
+        at: 0,
     };
     let opened = match provider {
         Provider::OpenAi { key } => {
@@ -270,8 +271,11 @@ struct Conversation {
     request: Option<i64>,
     /// Delegations whose finished work has been handed to the voice model.
     answered: HashSet<String>,
-    /// When the voice model began reading out finished work, until the person speaks up.
-    reading: Option<u64>,
+    /// When the voice model began covering for the agent, filling while it works and then
+    /// reading out its answer, until the person speaks up.
+    covering: Option<u64>,
+    /// How far into the call the latest speech was.
+    at: u64,
 }
 
 impl Conversation {
@@ -294,7 +298,7 @@ impl Conversation {
                         Some(CallEvent::Delegation(delegation)) => self.delegate(&mut call, &delegation).await?,
                         Some(CallEvent::Delivered(delegation, at)) => {
                             if self.answered.remove(&delegation) {
-                                self.reading.get_or_insert(at);
+                                self.covering.get_or_insert(at);
                             }
                         }
                         None => return Ok(()),
@@ -331,7 +335,8 @@ impl Conversation {
 
     async fn hear(&mut self, speaker: Speaker, text: &str, at: u64) -> Result<()> {
         self.spoken = Instant::now();
-        let reading = self.reading.is_some_and(|start| at >= start);
+        self.at = self.at.max(at);
+        let covering = self.covering.is_some_and(|start| at >= start);
         if speaker == Speaker::Person {
             // Brief sounds the agent makes while the person talks are listening, not replies
             if !self.heard.is_empty() && !substantive(&self.said) {
@@ -339,15 +344,15 @@ impl Conversation {
             }
             self.flush(Speaker::Agent).await?;
             self.heard.push_str(text);
-            if reading && substantive(&self.heard) {
-                self.reading = None;
+            if covering && substantive(&self.heard) {
+                self.covering = None;
             }
         } else {
-            // A read-out of finished work stays out of the conversation, which already has it in full
-            if !reading {
+            // The conversation gets the agent's full answer instead
+            if !covering {
                 self.said.push_str(text);
             }
-            if reading || substantive(&self.said) {
+            if covering || substantive(&self.said) {
                 self.flush(Speaker::Person).await?;
             }
         }
@@ -439,6 +444,9 @@ impl Conversation {
             .await?;
         tx.commit().await?;
         let _ = self.app.events.send(field(&self.thread, "mission")?.into());
+        // Whatever the voice model says while the agent works is filler
+        self.said.clear();
+        self.covering.get_or_insert(self.at);
         call.acknowledge(delegation).await
     }
 
