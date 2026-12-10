@@ -119,11 +119,13 @@ class Live:
         return run
 
     def tool_calls(self, run):
-        """Commands and tool calls from a run's Codex session log."""
-        home = self.data / "sessions" / run["session"]
+        """Commands and tool calls in the native thread that served a run."""
         calls = []
-        for rollout in home.glob("sessions/**/rollout-*.jsonl"):
-            for line in rollout.read_text().splitlines():
+        for rollout in (self.data / "codex/home").glob("sessions/**/rollout-*.jsonl"):
+            lines = rollout.read_text()
+            if run["native_turn"] not in lines:
+                continue
+            for line in lines.splitlines():
                 payload = json.loads(line).get("payload", {})
                 if payload.get("type", "").endswith("call"):
                     calls.append(json.dumps(payload))
@@ -187,14 +189,22 @@ class Live:
         )
         assert codename in run["final"], run["final"]
         calls = self.tool_calls(run)
-        assert any("rally/rally/SKILL.md" in call for call in calls), calls
+        assert any(".agents/skills/rally/SKILL.md" in call for call in calls), calls
         assert any("rally " in call for call in calls), calls
         print("Passed: the agent loads the Rally skill and uses the CLI to search other threads")
 
     def continuity(self):
         run = self.ask(self.mission["thread"], "What was the name of the file you created earlier?")
         assert "live-probe.txt" in run["final"], run["final"]
-        print("Passed: later turns resume the same native session")
+        print("Passed: later turns continue the same native session")
+
+    def instructions(self):
+        marker = "LIVE-REVISED"
+        self.req("agent.update", {"agent": self.agent, "instructions": f"End every reply with the token {marker} on its own line."})
+        run = self.ask(self.mission["thread"], "Remind me which file you created earlier.")
+        assert "live-probe.txt" in run["final"], run["final"]
+        assert run["final"].rstrip().endswith(marker), run["final"]
+        print("Passed: revised instructions reach the warm session as developer instructions")
 
 
 def main():
@@ -214,6 +224,7 @@ def main():
                 live.tools()
                 live.recall()
                 live.continuity()
+                live.instructions()
             except Exception:
                 print(live.tail())
                 raise

@@ -140,6 +140,11 @@ class Suite:
         assert not denied, f"{op} unexpectedly succeeded"
         return result
 
+    def fixture(self, run):
+        """The scripted harness's record of the native thread that served `run`."""
+        home = self.root / "data/codex/home"
+        return home / "threads" / (home / "runs" / run).read_text()
+
     def cli(self, *args, cwd=None, env=None, input=None):
         return subprocess.check_output(
             [BIN / "rally", *args],
@@ -396,7 +401,7 @@ class Suite:
         )["duplicate"]
         get = lambda: self.req("run.show", {"run": rid})
         question = wait(lambda: get()["questions"], "No queued question")[0]
-        effort_file = self.root / "data/sessions" / get()["session"] / "last-effort.txt"
+        effort_file = self.fixture(rid) / "last-effort.txt"
         assert effort_file.read_text() == "medium"
         assert self.req("agent.show", {"agent": self.agent})["effort"] == "medium"
         self.req("agent.update", {"agent": self.agent, "effort": " "}, denied=True)
@@ -495,12 +500,13 @@ class Suite:
         assert get()["session"] == get2()["session"]
         assert effort_file.read_text() == "ultra"
         self.req("agent.update", {"agent": self.agent, "effort": "max"})
-        session_home = self.root / "data/sessions" / get2()["session"]
-        assert "unaddressed observation" in (session_home / "last-input.txt").read_text()
-        assert "Use the revised role" in (session_home / "developer-instructions.txt").read_text()
-        # Codex discovers Rally's guidance as native skills rather than through the prompt
-        assert "name: rally" in (session_home / "skills/rally/rally/SKILL.md").read_text()
-        assert "SKILL.md" not in (session_home / "developer-instructions.txt").read_text()
+        thread = self.fixture(rid2)
+        assert "unaddressed observation" in (thread / "last-input.txt").read_text()
+        assert "Use the revised role" in (thread / "developer-instructions.txt").read_text()
+        # Codex discovers Rally's guidance as native skills in the run's workspace, not the prompt
+        workspace = self.root / "data/missions" / get2()["mission"]
+        assert "name: rally" in (workspace / ".agents/skills/rally/SKILL.md").read_text()
+        assert "SKILL.md" not in (thread / "developer-instructions.txt").read_text()
         self.stop()
         self.server()
         wait(lambda: get2()["status"] == "done", "Interrupted work did not resume")

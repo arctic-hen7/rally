@@ -1,16 +1,26 @@
 #!/usr/bin/env python3
-"""Deterministic Codex wire peer for exercising Rally's orchestration in CI."""
+"""Deterministic Codex peer for exercising Rally's orchestration in CI.
 
+As `app-server` it plays the shared harness: it keeps native threads and forwards each turn to the
+environment Rally attaches over WebSocket. As `exec-server` it plays one run's environment and
+runs the fixture behaviour below with that run's own variables, credentials and workspace.
+"""
+
+import base64
+import itertools
 import json
 import os
 import pathlib
 import shlex
+import socket
 import subprocess
 import sys
+import threading
+import urllib.parse
 import urllib.request
+import uuid
 
-home = pathlib.Path(os.environ["CODEX_HOME"])
-native = "test-thread-" + home.name
+native = None
 turn = ""
 active = False
 
@@ -58,51 +68,199 @@ def probe(query):
         return sorted({item["mission"] for item in json.load(response) if query in item["body"]})
 
 
-if "--ephemeral" in sys.argv:
-    print("Planning" if "Do not use" not in sys.argv[-1] else "Planning notes")
+class Socket:
+    """A minimal WebSocket client for the relay Rally serves to its harness."""
+
+    def __init__(self, url):
+        parts = urllib.parse.urlsplit(url)
+        self.sock = socket.create_connection((parts.hostname, parts.port))
+        key = base64.b64encode(os.urandom(16)).decode()
+        self.sock.sendall(
+            f"GET {parts.path} HTTP/1.1\r\nHost: {parts.netloc}\r\nUpgrade: websocket\r\n"
+            f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n".encode()
+        )
+        self.file = self.sock.makefile("rb")
+        status = self.file.readline()
+        assert b" 101 " in status, status
+        while self.file.readline() not in (b"\r\n", b""):
+            pass
+        self.lock = threading.Lock()
+
+    def write(self, value, opcode=1):
+        data = json.dumps(value).encode() if opcode == 1 else value
+        size = len(data)
+        if size < 126:
+            length = bytes([0x80 | size])
+        elif size < 65536:
+            length = bytes([0x80 | 126]) + size.to_bytes(2, "big")
+        else:
+            length = bytes([0x80 | 127]) + size.to_bytes(8, "big")
+        mask = os.urandom(4)
+        masked = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+        with self.lock:
+            self.sock.sendall(bytes([0x80 | opcode]) + length + mask + masked)
+
+    def read(self):
+        while True:
+            head = self.file.read(2)
+            if len(head) < 2:
+                return None
+            opcode, size = head[0] & 0x0F, head[1] & 0x7F
+            if size == 126:
+                size = int.from_bytes(self.file.read(2), "big")
+            elif size == 127:
+                size = int.from_bytes(self.file.read(8), "big")
+            data = self.file.read(size)
+            if opcode == 1:
+                return json.loads(data)
+            if opcode == 8:
+                return None
+            if opcode == 9:
+                self.write(data, 10)
+
+
+def serve():
+    """Plays the shared harness, recording each native thread under its home."""
+    home = pathlib.Path(os.environ["CODEX_HOME"])
+    lock = threading.Lock()
+    urls, threads, sockets, bound, pending, loaded = {}, {}, {}, {}, {}, set()
+    ids = itertools.count(10_000)
+
+    def reply(value):
+        with lock:
+            print(json.dumps(value), flush=True)
+
+    def relay(env):
+        while (message := sockets[env].read()) is not None:
+            thread = bound[env]
+            if message.get("method") == "fixture/run":
+                (home / "runs").mkdir(exist_ok=True)
+                (home / "runs" / message["params"]["run"]).write_text(thread)
+                continue
+            if "method" in message:
+                message.setdefault("params", {}).setdefault("threadId", thread)
+                if "id" in message:
+                    request = next(ids)
+                    pending[request] = (env, message["id"])
+                    message["id"] = request
+            reply(message)
+
+    def forward(thread, item):
+        env = threads[thread]
+        if env not in sockets:
+            bound[env] = thread
+            sockets[env] = Socket(urls[env])
+            threading.Thread(target=relay, args=(env,), daemon=True).start()
+        sockets[env].write(item)
+
+    for line in sys.stdin:
+        item = json.loads(line)
+        method = item.get("method")
+        params = item.get("params", {})
+        req = item.get("id")
+        if method is None:
+            if req in pending:
+                env, original = pending.pop(req)
+                sockets[env].write(dict(item, id=original))
+        elif method == "initialize":
+            reply({"id": req, "result": {"userAgent": "Rally test fixture"}})
+        elif method == "account/login/start":
+            assert params["type"] == "chatgptAuthTokens"
+            reply({"id": req, "result": {"type": "chatgptAuthTokens"}})
+        elif method == "model/list":
+            effort = lambda e: {"reasoningEffort": e, "description": e.title()}
+            reply({"id": req, "result": {"nextCursor": None, "data": [
+                {"model": "gpt-6.2-sol", "displayName": "GPT-6.2-Sol", "description": "Everyday work",
+                 "hidden": False, "isDefault": True, "defaultReasoningEffort": "medium",
+                 "supportedReasoningEfforts": [effort(e) for e in ("low", "medium", "high", "xhigh", "max", "ultra")]},
+                {"model": "fixture-hidden", "displayName": "Hidden", "description": "", "hidden": True,
+                 "isDefault": False, "defaultReasoningEffort": "low", "supportedReasoningEfforts": []},
+            ]}})
+        elif method == "environment/add":
+            urls[params["environmentId"]] = params["execServerUrl"]
+            reply({"id": req, "result": {}})
+        elif method in ("thread/start", "thread/resume", "thread/fork"):
+            if params.get("model") == "unsupported-fixture":
+                reply({"id": req, "error": {"code": -32602, "message": "Unsupported fixture model"}})
+                continue
+            if params.get("ephemeral"):
+                assert params["environments"] == []
+                thread = "ephemeral-" + uuid.uuid4().hex
+                reply({"id": req, "result": {"thread": {"id": thread, "turns": []}}})
+                continue
+            thread = params["threadId"] if method == "thread/resume" else "test-thread-" + uuid.uuid4().hex[:12]
+            state = home / "threads" / thread
+            state.mkdir(parents=True, exist_ok=True)
+            rollout = home / "sessions" / ("rollout-" + thread + ".jsonl")
+            rollout.parent.mkdir(exist_ok=True)
+            if method == "thread/fork":
+                source = pathlib.Path(params["path"])
+                assert source.is_relative_to(home / "sessions") and source.name.startswith("rollout-")
+                assert source.read_text() == "fixture rollout"
+                (state / "fork-used").touch()
+            if method == "thread/resume":
+                # Codex reattaches a loaded thread and keeps its old settings
+                assert thread not in loaded, "Resumed a thread that was still loaded"
+                assert pathlib.Path(params["path"]) == rollout
+            rollout.write_text("fixture rollout")
+            # Like Codex, a thread takes developer instructions only when it starts
+            if method == "thread/start":
+                (state / "developer-instructions.txt").write_text(params.get("developerInstructions") or "")
+            else:
+                assert "developerInstructions" not in params
+            threads[thread] = (params.get("environments") or [{}])[0].get("environmentId")
+            loaded.add(thread)
+            reply({"id": req, "result": {"thread": {"id": thread, "turns": [], "path": str(rollout)}}})
+        elif method == "thread/settings/update":
+            threads[params["threadId"]] = params["environments"][0]["environmentId"]
+            reply({"id": req, "result": {}})
+        elif method == "thread/unsubscribe":
+            loaded.discard(params["threadId"])
+            reply({"id": req, "result": {"status": "unsubscribed"}})
+        elif method == "thread/loaded/list":
+            reply({"id": req, "result": {"data": sorted(loaded), "nextCursor": None}})
+        elif method == "turn/start" and params["threadId"].startswith("ephemeral-"):
+            thread = params["threadId"]
+            reply({"id": req, "result": {"turn": {"id": "turn-" + thread}}})
+            text = "Planning" if "Do not use" not in params["input"][0]["text"] else "Planning notes"
+            reply({"method": "item/completed", "params": {"threadId": thread, "item": {
+                "type": "agentMessage", "id": "answer", "text": text}}})
+            reply({"method": "turn/completed", "params": {"threadId": thread, "turn": {
+                "id": "turn-" + thread, "status": "completed"}}})
+        elif method == "turn/start":
+            thread = params["threadId"]
+            threads[thread] = params["environments"][0]["environmentId"]
+            revision = (params.get("additionalContext") or {}).get("rally_instructions")
+            if revision:
+                assert revision["kind"] == "application"
+                (home / "threads" / thread / "developer-instructions.txt").write_text(revision["value"])
+            (home / "threads" / thread / "last-input.txt").write_text(params["input"][0]["text"])
+            (home / "threads" / thread / "last-effort.txt").write_text(params["effort"])
+            forward(thread, item)
+        elif method == "turn/steer":
+            forward(params["threadId"], item)
+        elif method == "turn/interrupt":
+            reply({"id": req, "result": {}})
+        elif req is not None:
+            reply({"id": req, "error": {"code": -32601, "message": "Unsupported fixture method"}})
+
+
+if "app-server" in sys.argv:
+    serve()
     sys.exit(0)
+
+# The environment of one run, reached over Rally's relay
+send({"method": "fixture/run", "params": {"run": os.environ["RALLY_RUN"]}})
 
 for line in sys.stdin:
     item = json.loads(line)
     method = item.get("method")
     params = item.get("params", {})
     req = item.get("id")
-    if method == "initialize":
-        send({"id": req, "result": {"userAgent": "Rally test fixture"}})
-    elif method in ("thread/start", "thread/resume", "thread/fork"):
-        if params.get("model") == "unsupported-fixture":
-            send({"id": req, "error": {"code": -32602, "message": "Unsupported fixture model"}})
-            continue
-        rollout = home / "sessions" / ("rollout-" + native + ".jsonl")
-        rollout.parent.mkdir(exist_ok=True)
-        if method == "thread/fork":
-            source = pathlib.Path(params["path"])
-            assert source.is_relative_to(home / "sessions") and source.name.startswith("rollout-")
-            assert source.read_text() == "fixture rollout"
-            (home / "fork-used").touch()
-        rollout.write_text("fixture rollout")
-        if method == "thread/resume":
-            assert params["threadId"] == native
-        (home / "developer-instructions.txt").write_text(params.get("developerInstructions") or "")
-        send({"id": req, "result": {"thread": {"id": native, "turns": [], "path": str(rollout)}}})
-    elif method == "model/list":
-        effort = lambda e: {"reasoningEffort": e, "description": e.title()}
-        send({"id": req, "result": {"nextCursor": None, "data": [
-            {"model": "gpt-6.2-sol", "displayName": "GPT-6.2-Sol", "description": "Everyday work",
-             "hidden": False, "isDefault": True, "defaultReasoningEffort": "medium",
-             "supportedReasoningEfforts": [effort(e) for e in ("low", "medium", "high", "xhigh", "max", "ultra")]},
-            {"model": "fixture-hidden", "displayName": "Hidden", "description": "", "hidden": True,
-             "isDefault": False, "defaultReasoningEffort": "low", "supportedReasoningEfforts": []},
-        ]}})
-    elif method == "account/login/start":
-        assert params["type"] == "chatgptAuthTokens"
-        send({"id": req, "result": {"type": "chatgptAuthTokens"}})
-    elif method == "turn/start":
+    if method == "turn/start":
+        native = params["threadId"]
         text = params["input"][0]["text"]
-        assert "additionalContext" not in params
         turn = "turn-" + os.environ["RALLY_RUN"]
-        (home / "last-input.txt").write_text(text)
-        (home / "last-effort.txt").write_text(params["effort"])
         send({"id": req, "result": {"turn": {"id": turn}}})
         if text == "We got interrupted, continue":
             finish("Continued in the same native session.")
@@ -256,3 +414,6 @@ for line in sys.stdin:
     elif req == 800 and "result" in item:
         assert item["result"]["accessToken"] == "refreshed-test-access"
         finish("Refreshed worker credential.")
+    elif req == 800:
+        # Codex fails the turn when its client cannot renew the login
+        emit("turn/completed", {"turn": {"id": turn, "status": "failed", "error": item["error"]}})

@@ -61,7 +61,7 @@ def contract(s, wait):
     mine = api("thread.fork", {"thread": chat, "title": "My fork"})["id"]
     assert api("read", {"thread": mine})["thread"]["creator"] == owner
     fork_run = api("post", {"thread": mine, "body": "Read earlier context"})["runs"][0]
-    home = s.root / "data/sessions" / completed(fork_run)["session"]
+    home = s.fixture(completed(fork_run)["id"])
     assert "Completed after steering" in (home / "last-input.txt").read_text()
 
     reader = api("token.create", {"name": "Fork reader", "role": "reader", "target": mine})["token"]
@@ -82,7 +82,7 @@ def contract(s, wait):
     posted = api("post", {"thread": fresh, "body": "Separate task", "refs": ["#" + mine]})
     fresh_run = posted["runs"][0]
     assert api("read", {"thread": fresh})["messages"][0]["links"][0]["target"] == mine
-    fresh_home = s.root / "data/sessions" / completed(fresh_run)["session"]
+    fresh_home = s.fixture(completed(fresh_run)["id"])
     assert not (fresh_home / "fork-used").exists()
     assert api("thread.show", {"thread": fresh})["thread"]["archived"]
 
@@ -90,7 +90,7 @@ def contract(s, wait):
     assert side not in {t["id"] for t in api("thread.list", {"mission": mid})}
     side_run = api("post", {"thread": side, "body": "HOLD side question"})["runs"][0]
     wait(lambda: run(side_run)["partial"], "Side conversation did not start")
-    home = s.root / "data/sessions" / run(side_run)["session"]
+    home = s.fixture(run(side_run)["id"])
     assert (home / "fork-used").exists()
     assert "Read earlier context" not in (home / "last-input.txt").read_text()
     s.stop()
@@ -194,7 +194,7 @@ def contract(s, wait):
     completed(tell_bot("UPDATE_INSTRUCTIONS_FIXTURE"))
     api("instructions.update", dict(revision, agent=s.agent), denied=True)
     other_run = api("post", {"thread": mine, "body": "Check the new instructions"})["runs"][0]
-    home = s.root / "data/sessions" / completed(other_run)["session"]
+    home = s.fixture(completed(other_run)["id"])
     assert "Use the new bot preference" in (home / "developer-instructions.txt").read_text()
     local_chat(s, mid)
     print("Passed: chat ownership, watches, forks, paging, titles, scope approvals, bot routines and local harnesses", flush=True)

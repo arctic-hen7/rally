@@ -318,12 +318,33 @@ impl Harness for Codex {
             },
             _ => Launch {
                 program: var("RALLY_CODEX", "codex"),
-                args: ["app-server", "--listen", "stdio://"]
-                    .map(String::from)
-                    .into(),
+                // The login's ChatGPT plugins and apps belong to its owner, not to Rally's agents.
+                // Conversations stay subscribed between runs; a released prompt unloads at once.
+                args: [
+                    "app-server",
+                    "--listen",
+                    "stdio://",
+                    "--disable",
+                    "plugins",
+                    "--disable",
+                    "apps",
+                    "--config",
+                    "thread_unload_delay_secs=0",
+                ]
+                .map(String::from)
+                .into(),
                 protocol: Protocol::AppServer,
             },
         }
+    }
+    fn environment(&self) -> Option<Launch> {
+        (self.adapter() == Protocol::AppServer).then(|| Launch {
+            program: var("RALLY_CODEX", "codex"),
+            args: ["exec-server", "--listen", "stdio"]
+                .map(String::from)
+                .into(),
+            protocol: Protocol::AppServer,
+        })
     }
     fn prompt(&self, model: &str, prompt: &str) -> Launch {
         let args = [
@@ -347,14 +368,11 @@ impl Harness for Codex {
         if self.adapter() == Protocol::Acp {
             return Ok(None);
         }
-        let home = tempfile::TempDir::new_in(&app.root)?;
-        let mut w =
-            runtime::Wire::start(app, home.path(), home.path(), self.session(), vec![], None)?;
-        w.initialize().await?;
+        let host = runtime::host(app).await?;
         let mut models = Vec::new();
         let mut cursor = Value::Null;
         loop {
-            let page = w.call("model/list", json!({"cursor": cursor})).await?;
+            let page = host.call("model/list", json!({"cursor": cursor})).await?;
             for m in page["data"].as_array().into_iter().flatten() {
                 if m["hidden"] == true {
                     continue;
@@ -375,7 +393,6 @@ impl Harness for Codex {
                 break;
             }
         }
-        w.finish(None).await;
         Ok(Some(json!(models)))
     }
     fn transcriber(self: &Arc<Self>) -> Result<CodexTranscriber, Unsupported> {

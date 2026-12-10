@@ -339,6 +339,12 @@ async fn run(app: &App, jid: &str, token: &str) -> Result<(&'static str, String)
     let access = connections::Lease::new(app, connections::Scope::Job(jid.into()));
     env.extend(routing::worker_env(app, &access, &r["repos"]).await?);
     let name = format!("rally-{jid}");
+    let worker = engine::Worker {
+        workspace: Some(&root),
+        env: &env,
+        name: Some(&name),
+        ..Default::default()
+    };
     let mut shutdown = app.shutdown.clone();
     for repo in r["repos"].as_array().into_iter().flatten() {
         let origin = access.url(field(repo, "name")?);
@@ -350,7 +356,7 @@ async fn run(app: &App, jid: &str, token: &str) -> Result<(&'static str, String)
             &origin,
             field(repo, "name")?,
         ];
-        let clone = engine::command(app, &root, None, &env, Some(&name), "git", &args)?;
+        let clone = engine::command(app, &worker, "git", &args)?;
         tokio::select! {
             result = engine::output(clone) => { result?; }
             _ = shutdown.changed() => {
@@ -361,10 +367,7 @@ async fn run(app: &App, jid: &str, token: &str) -> Result<(&'static str, String)
     }
     let mut cmd = engine::command(
         app,
-        &root,
-        None,
-        &env,
-        Some(&name),
+        &worker,
         "sh",
         &[
             "-c",

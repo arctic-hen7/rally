@@ -2651,6 +2651,8 @@ dependencies = [
  "cron",
  "dotenvy",
  "futures-util",
+ "hyper",
+ "hyper-util",
  "jsonwebtoken",
  "model2vec-rs",
  "rally-cli",

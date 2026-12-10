@@ -31,7 +31,7 @@ The deployment Compose file reads the installation's `.env` into the server. Set
 | `RALLY_URL` | Public browser and CLI origin, including the scheme. Defaults to `http://localhost:8787`. |
 | `RALLY_RUNTIME_IMAGE` | Optional replacement worker image. The published server supplies its matching release by default. |
 | `RALLY_RUNTIME_MODE`, `RALLY_BUILD_DIR` | Release images use `pull` and fetch missing images. To build at startup, select `build`, mount your build context into the server, set `RALLY_BUILD_DIR` to its container path and choose your own local `RALLY_RUNTIME_IMAGE` tag. |
-| `RALLY_RUNTIME_ENV`, `RALLY_RUNTIME_MOUNTS` | Additional worker environment (JSON object) and Podman bind mounts (JSON array). Mount sources use host paths. |
+| `RALLY_RUNTIME_ENV`, `RALLY_RUNTIME_MOUNTS` | Additional worker environment (JSON object) and Podman bind mounts (JSON array). Mount sources use host paths. The shared `rally-harness` container receives neither. |
 | `RALLY_ADAPTER`, `RALLY_WORKERS` | Hosted harness (`codex` or `acp`) and maximum simultaneous agent runs (default 4). |
 | `DATABASE_URL` | An existing PostgreSQL database. With an external database run `podman-compose -p rally up -d --no-deps server`. The database role needs permission to create and update tables in this database. The Compose file still requires its DB password variable for interpolation. |
 | `RALLY_LISTEN` | Host interface and port to publish, default `127.0.0.1:8787`. |

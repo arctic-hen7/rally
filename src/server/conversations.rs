@@ -141,13 +141,10 @@ pub async fn create(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> 
         // A collaborator forks the shared transcript. Native history can also contain private steering
         let snapshots=sqlx::query("SELECT s.id,s.agent,s.rollout,s.model,s.effort FROM sessions s JOIN runs r ON r.session=s.id JOIN messages last ON last.origin_key=r.id AND last.thread=s.thread WHERE s.thread=$1 AND r.dispatcher=$2 AND r.status='done' AND s.rollout IS NOT NULL AND last.id=(SELECT max(id) FROM messages WHERE thread=s.thread AND NOT silent) AND NOT EXISTS(SELECT 1 FROM runs busy WHERE busy.session=s.id AND busy.status IN ('queued','working','continuing','interrupted','stopping')) AND NOT EXISTS(SELECT 1 FROM runs other WHERE other.session=s.id AND other.dispatcher<>$2)").bind(field(source,"id")?).bind(&a.uid).fetch_all(&mut *tx).await?;
         for snapshot in snapshots {
-            let home = app
-                .root
-                .join("sessions")
-                .join(snapshot.get::<&str, _>("id"));
-            let Ok(path) =
-                tokio::fs::canonicalize(home.join(snapshot.get::<&str, _>("rollout"))).await
-            else {
+            let source = snapshot.get::<&str, _>("id");
+            let home = runtime::home(app, source);
+            let recorded = runtime::rollout(app, source, snapshot.get("rollout")).await?;
+            let Ok(path) = tokio::fs::canonicalize(recorded).await else {
                 continue;
             };
             if !path.starts_with(home.join("sessions"))
@@ -156,10 +153,11 @@ pub async fn create(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> 
                 continue;
             }
             let session = id("ss");
-            let dest = app.root.join("sessions").join(&session);
-            // Codex resolves the source ID in its native sessions tree even when forking by path
-            let relative = path.strip_prefix(&home)?;
-            let copy = dest.join(relative);
+            // The snapshot stays in the native sessions tree, where Codex resolves the source ID
+            let relative = std::path::Path::new("sessions/forks")
+                .join(&session)
+                .join(path.file_name().context("Missing rollout name")?);
+            let copy = runtime::home(app, &session).join(&relative);
             tokio::fs::create_dir_all(copy.parent().context("Missing rollout directory")?).await?;
             tokio::fs::copy(&path, &copy).await?;
             sqlx::query("INSERT INTO sessions(id,thread,agent,model,effort,fork_path,fork_through) VALUES($1,$2,$3,$4,$5,$6,(SELECT coalesce(max(id),0) FROM messages WHERE thread=$2))").bind(&session).bind(&tid).bind(snapshot.get::<&str,_>("agent")).bind(snapshot.get::<Option<&str>,_>("model")).bind(snapshot.get::<Option<&str>,_>("effort")).bind(relative.to_string_lossy().as_ref()).execute(&mut *tx).await?;

@@ -24,6 +24,10 @@ pub trait Harness: Send + Sync + 'static {
     fn refresh(&self, app: &App, ticket: &str) -> impl Future<Output = Result<Value>> + Send;
     /// The long-running process that hosts conversations.
     fn session(&self) -> Launch;
+    /// The process that runs a conversation's tools in its workspace, when the harness runs apart
+    /// from them. Rally then keeps one harness process for every conversation and connects it to
+    /// each run's environment. Otherwise each run starts its own harness inside its workspace.
+    fn environment(&self) -> Option<Launch>;
     /// A command that answers one prompt on `model` and exits.
     fn prompt(&self, model: &str, prompt: &str) -> Launch;
     /// Lists available models, if the harness has a catalogue.
@@ -45,6 +49,7 @@ pub enum Protocol {
 }
 
 /// A harness process to start.
+#[derive(Clone)]
 pub struct Launch {
     pub program: String,
     pub args: Vec<String>,

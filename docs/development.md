@@ -81,7 +81,7 @@ cargo build --locked --bins
 RALLY_TEST_ADMIN_URL=postgresql://rally:rally@127.0.0.1:5433/postgres python3 tests/live.py
 ```
 
-It builds the worker image as `localhost/rally-runtime:live`, starts a server with a temporary database, and runs a few short, low-effort turns through Podman. The turns cover the model catalogue, developer instructions, native skill discovery, shell tools in the mission workspace, a search across threads with the Rally CLI and session resumption. They use the development server's login at `.rally-dev/codex/auth.json` (created by `just dev-setup`, see **Run from a checkout**) unless `RALLY_LIVE_AUTH` names another credential file. They also use the catalogue's default model unless `RALLY_LIVE_MODEL` is set. The suite isn't part of CI because it spends model usage and needs a real account.
+It builds the worker image as `localhost/rally-runtime:live`, starts a server with a temporary database, and runs a few short, low-effort turns through Podman. The turns cover the model catalogue, developer instructions and their revision mid-conversation, native skill discovery, shell tools in each run's worker, a search across threads with the Rally CLI and continuity in the shared harness. They use the development server's login at `.rally-dev/codex/auth.json` (created by `just dev-setup`, see **Run from a checkout**) unless `RALLY_LIVE_AUTH` names another credential file. They also use the catalogue's default model unless `RALLY_LIVE_MODEL` is set. The suite isn't part of CI because it spends model usage and needs a real account.
 
 ## CI and releases
 

@@ -6,6 +6,7 @@ mod connections;
 mod conversations;
 mod dictation;
 mod engine;
+mod environments;
 mod git;
 pub mod harness;
 mod notify;
@@ -59,6 +60,8 @@ pub struct App {
     // The harness's model catalogue, kept warm by `runtime::catalogue`
     models: Arc<std::sync::RwLock<Value>>,
     calls: voice::Calls,
+    host: Arc<Mutex<Option<Arc<runtime::Host>>>>,
+    environments: environments::Registry,
 }
 
 #[derive(Clone)]
@@ -363,6 +366,8 @@ pub async fn serve(harness: Arc<harness::Installed>) -> Result<()> {
         model,
         models: Arc::new(std::sync::RwLock::new(json!([]))),
         calls: Default::default(),
+        host: Default::default(),
+        environments: Default::default(),
     };
     voice::recover(&app).await?;
     let assets = PathBuf::from(var("RALLY_WEB_DIR", "web/dist"));
@@ -377,6 +382,10 @@ pub async fn serve(harness: Arc<harness::Installed>) -> Result<()> {
             post(dictation::transcribe).layer(DefaultBodyLimit::max(dictation::LIMIT)),
         )
         .route("/internal/codex/refresh", post(harness::codex::refresh))
+        .route(
+            "/internal/environments/{capability}",
+            get(environments::connect),
+        )
         .route(
             "/git/{scope}/{name}/{*operation}",
             get(connections::proxy).post(connections::proxy),

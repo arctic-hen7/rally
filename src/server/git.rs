@@ -31,7 +31,12 @@ async fn command(app: &App, root: &Path, repo: Option<&str>, args: &[&str]) -> R
     let mut env = super::secrets::environment(app, mid, None).await?;
     let lease = connections::Lease::new(app, connections::Scope::Mission(mid.into()));
     env.extend(lease.env());
-    engine::output(engine::command(app, root, None, &env, None, "git", &cmd)?).await
+    let worker = engine::Worker {
+        workspace: Some(root),
+        env: &env,
+        ..Default::default()
+    };
+    engine::output(engine::command(app, &worker, "git", &cmd)?).await
 }
 
 async fn exists(app: &App, root: &Path, name: &str, revision: &str) -> bool {

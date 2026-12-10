@@ -1,52 +1,93 @@
 use super::*;
-use super::{chat, engine, git};
+use super::{chat, engine, environments, git};
 use anyhow::Context;
 use rally_teams::{digest, secret};
-use std::{path::Path, process::Stdio, time::Duration};
+use std::{
+    collections::HashMap,
+    path::Path,
+    process::Stdio,
+    sync::{
+        Mutex as StdMutex, Weak,
+        atomic::{AtomicI64, Ordering},
+    },
+    time::Duration,
+};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
-    process::{ChildStdin, ChildStdout},
-    task::JoinSet,
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    process::{Child, ChildStdin},
+    sync::{mpsc, oneshot},
+    task::{JoinHandle, JoinSet},
 };
 
 /// A running harness process and the line-delimited JSON-RPC channel to it.
+///
+/// A response reaches the caller that sent its request. Other messages reach the subscription
+/// for the native thread or session they concern, or the catch-all subscription of a harness
+/// that hosts a single conversation.
 pub(super) struct Wire {
     app: App,
-    child: tokio::process::Child,
-    input: ChildStdin,
-    lines: Lines<BufReader<ChildStdout>>,
-    next: i64,
+    input: Mutex<Option<ChildStdin>>,
+    child: Mutex<Option<Child>>,
+    next: AtomicI64,
+    routes: Arc<StdMutex<Routes>>,
     lease: Lease,
-    errors: tokio::task::JoinHandle<String>,
+    errors: Mutex<Option<JoinHandle<String>>>,
 }
+
+#[derive(Default)]
+struct Routes {
+    pending: HashMap<i64, Reply>,
+    subscribers: HashMap<String, mpsc::UnboundedSender<Value>>,
+    closed: bool,
+}
+impl Routes {
+    fn subscriber(&self, key: &str) -> Option<mpsc::UnboundedSender<Value>> {
+        self.subscribers
+            .get(key)
+            .or_else(|| self.subscribers.get(""))
+            .cloned()
+    }
+}
+
+enum Reply {
+    Caller(oneshot::Sender<Value>),
+    Route(String),
+}
+
+/// Messages about one native thread or session, until dropped.
+pub(super) struct Subscription {
+    routes: Arc<StdMutex<Routes>>,
+    key: String,
+    messages: mpsc::UnboundedReceiver<Value>,
+}
+impl Subscription {
+    pub(super) async fn next(&mut self) -> Result<Value> {
+        self.messages.recv().await.context("Harness disconnected")
+    }
+}
+impl Drop for Subscription {
+    fn drop(&mut self) {
+        self.routes.lock().unwrap().subscribers.remove(&self.key);
+    }
+}
+
 impl Wire {
-    /// Starts `launch` in `workspace` with credentials prepared in `home`.
-    pub(super) fn start(
-        app: &App,
-        workspace: &Path,
-        home: &Path,
-        launch: Launch,
-        env: Vec<(String, String)>,
-        name: Option<&str>,
-    ) -> Result<Self> {
+    /// Starts `launch` for `worker`, with credentials prepared in the worker's harness home.
+    pub(super) fn start(app: &App, worker: &engine::Worker, launch: Launch) -> Result<Arc<Self>> {
+        let home = worker.home.context("Missing harness home")?;
         let lease = app.harness.prepare(app, home, launch.protocol)?;
-        let mut env = [environment()?, env].concat();
-        env.extend(lease.env.clone());
+        let env = [worker.env, &lease.env].concat();
         let args: Vec<&str> = launch.args.iter().map(String::as_str).collect();
-        let mut cmd = engine::command(
-            app,
-            workspace,
-            Some(home),
-            &env,
-            name,
-            &launch.program,
-            &args,
-        )?;
-        cmd.stdin(Stdio::piped())
+        let worker = engine::Worker {
+            env: &env,
+            ..worker.clone()
+        };
+        let mut child = engine::command(app, &worker, &launch.program, &args)?
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        let mut child = cmd.spawn()?;
+            .kill_on_drop(true)
+            .spawn()?;
         let stderr = child.stderr.take().unwrap();
         let errors = tokio::spawn(async move {
             let mut tail = String::new();
@@ -58,64 +99,156 @@ impl Wire {
             }
             tail
         });
-        Ok(Self {
+        let lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let wire = Arc::new(Self {
             app: app.clone(),
-            input: child.stdin.take().unwrap(),
-            lines: BufReader::new(child.stdout.take().unwrap()).lines(),
-            child,
-            next: 0,
+            input: Mutex::new(child.stdin.take()),
+            child: Mutex::new(Some(child)),
+            next: AtomicI64::new(0),
+            routes: Default::default(),
             lease,
-            errors,
-        })
+            errors: Mutex::new(Some(errors)),
+        });
+        tokio::spawn(Self::read(
+            Arc::downgrade(&wire),
+            wire.routes.clone(),
+            lines,
+        ));
+        Ok(wire)
+    }
+    /// Delivers the harness's messages until it disconnects.
+    async fn read(
+        wire: Weak<Self>,
+        routes: Arc<StdMutex<Routes>>,
+        mut lines: tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
+    ) {
+        while let Ok(Some(line)) = lines.next_line().await {
+            let Ok(v) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            if v["method"] == "account/chatgptAuthTokens/refresh" {
+                if let Some(wire) = wire.upgrade() {
+                    tokio::spawn(async move { wire.refresh(&v).await });
+                }
+                continue;
+            }
+            let destination = {
+                let mut routes = routes.lock().unwrap();
+                if v.get("method").is_some() {
+                    let p = &v["params"];
+                    let key = p["threadId"].as_str().or(p["sessionId"].as_str());
+                    routes.subscriber(key.unwrap_or(""))
+                } else {
+                    match v["id"].as_i64().and_then(|id| routes.pending.remove(&id)) {
+                        Some(Reply::Caller(caller)) => {
+                            let _ = caller.send(v);
+                            continue;
+                        }
+                        Some(Reply::Route(key)) => routes.subscriber(&key),
+                        None => None,
+                    }
+                }
+            };
+            match destination {
+                Some(subscriber) => {
+                    let _ = subscriber.send(v);
+                }
+                None if v.get("method").is_some() && v.get("id").is_some() => {
+                    if let Some(wire) = wire.upgrade() {
+                        let _ = wire.send(json!({"jsonrpc":"2.0","id":v["id"],"error":{"code":-32601,"message":"Unsupported Rally client request"}})).await;
+                    }
+                }
+                None => {}
+            }
+        }
+        let mut routes = routes.lock().unwrap();
+        routes.closed = true;
+        routes.pending.clear();
+        routes.subscribers.clear();
+    }
+    pub(super) fn alive(&self) -> bool {
+        !self.routes.lock().unwrap().closed
+    }
+    /// Receives messages about `key`, or every unrouted message when `key` is empty.
+    pub(super) fn subscribe(&self, key: &str) -> Subscription {
+        let (sender, messages) = mpsc::unbounded_channel();
+        self.routes
+            .lock()
+            .unwrap()
+            .subscribers
+            .insert(key.to_owned(), sender);
+        Subscription {
+            routes: self.routes.clone(),
+            key: key.to_owned(),
+            messages,
+        }
     }
     /// Stops the process and returns the last line it wrote to stderr.
-    pub(super) async fn finish(mut self, name: Option<&str>) -> String {
-        drop(self.input);
-        if let Some(name) = name
-            && !engine::local()
-        {
-            engine::stop(name).await;
+    pub(super) async fn finish(&self, name: Option<&str>) -> String {
+        self.input.lock().await.take();
+        if let Some(child) = self.child.lock().await.take() {
+            engine::finish(child, name).await;
         }
-        if tokio::time::timeout(Duration::from_secs(3), self.child.wait())
-            .await
-            .is_err()
-        {
-            let _ = self.child.kill().await;
+        match self.errors.lock().await.take() {
+            Some(errors) => errors.await.unwrap_or_default(),
+            None => String::new(),
         }
-        self.errors.await.unwrap_or_default()
     }
-    async fn send(&mut self, data: Value) -> Result<()> {
+    pub(super) async fn send(&self, data: Value) -> Result<()> {
         let mut line = serde_json::to_vec(&data)?;
         line.push(b'\n');
-        self.input.write_all(&line).await?;
-        self.input.flush().await?;
+        let mut input = self.input.lock().await;
+        let input = input.as_mut().context("Harness disconnected")?;
+        input.write_all(&line).await?;
+        input.flush().await?;
         Ok(())
     }
-    async fn request(&mut self, method: &str, params: Value) -> Result<i64> {
-        self.next += 1;
-        let id = self.next;
+    async fn dispatch(&self, method: &str, params: Value, reply: Reply) -> Result<i64> {
+        let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
+        {
+            let mut routes = self.routes.lock().unwrap();
+            if routes.closed {
+                bail!("Harness disconnected");
+            }
+            routes.pending.insert(id, reply);
+        }
         self.send(json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))
             .await?;
         Ok(id)
     }
-    async fn read(&mut self) -> Result<Value> {
-        let line = self
-            .lines
-            .next_line()
+    /// Sends a request whose response reaches the subscription for `route`.
+    pub(super) async fn request(&self, method: &str, params: Value, route: &str) -> Result<i64> {
+        self.dispatch(method, params, Reply::Route(route.to_owned()))
+            .await
+    }
+    pub(super) async fn call(&self, method: &str, params: Value) -> Result<Value> {
+        let (caller, reply) = oneshot::channel();
+        self.dispatch(method, params, Reply::Caller(caller)).await?;
+        let v = tokio::time::timeout(Duration::from_secs(75), reply)
             .await?
             .context("Harness disconnected")?;
-        Ok(serde_json::from_str(&line)?)
+        if let Some(e) = v.get("error") {
+            bail!("Harness {method}: {e}");
+        }
+        Ok(v["result"].clone())
     }
-    async fn refresh(&mut self, message: &Value) -> Result<()> {
-        let reply = self
+    /// Renews the credentials held by the lease when the harness asks for them.
+    async fn refresh(&self, message: &Value) {
+        let reply = match self
             .app
             .harness
             .refresh(&self.app, &self.lease.ticket)
-            .await?;
-        self.send(json!({"id":message["id"],"result":reply})).await
+            .await
+        {
+            Ok(result) => json!({"id":message["id"],"result":result}),
+            Err(e) => json!({"id":message["id"],"error":{"code":-32000,"message":e.to_string()}}),
+        };
+        if let Err(e) = self.send(reply).await {
+            eprintln!("Harness credential refresh: {e:#}");
+        }
     }
     /// Opens an app-server conversation, logging in when the lease carries credentials.
-    pub(super) async fn initialize(&mut self) -> Result<()> {
+    pub(super) async fn initialize(&self) -> Result<()> {
         self.call("initialize",json!({"clientInfo":{"name":"rally","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":true}})).await?;
         self.send(json!({"method":"initialized"})).await?;
         if let Some(login) = self.lease.login.clone() {
@@ -123,24 +256,235 @@ impl Wire {
         }
         Ok(())
     }
-    pub(super) async fn call(&mut self, method: &str, params: Value) -> Result<Value> {
-        let id = self.request(method, params).await?;
-        tokio::time::timeout(Duration::from_secs(75), async {
+}
+
+/// The installation's harness process, shared by every conversation and attached to each run's
+/// environment in turn.
+pub(super) struct Host {
+    wire: Arc<Wire>,
+    /// Native threads loaded in the harness, which stay loaded between runs.
+    threads: StdMutex<std::collections::HashSet<String>>,
+}
+
+/// A run's native thread, ready for its turn.
+struct Opened {
+    native: String,
+    forked: bool,
+    /// The developer instructions the thread carries, if known.
+    instructions: Option<String>,
+    /// The final reply of an interrupted turn that had already completed.
+    done: Option<String>,
+}
+
+const HOST: &str = "rally-harness";
+
+/// The shared harness, started on first use and again whenever it has exited.
+pub(super) async fn host(app: &App) -> Result<Arc<Host>> {
+    let mut current = app.host.lock().await;
+    if let Some(host) = current.as_ref().filter(|h| h.wire.alive()) {
+        return Ok(host.clone());
+    }
+    if let Some(old) = current.take() {
+        old.wire.finish(Some(HOST)).await;
+    }
+    let home = shared_home(app);
+    tokio::fs::create_dir_all(&home).await?;
+    // Its own HOME keeps user-level skills and configuration out of every conversation
+    let env = [(
+        "HOME".to_owned(),
+        engine::inside(&home, "/session").display().to_string(),
+    )];
+    let worker = engine::Worker {
+        home: Some(&home),
+        env: &env,
+        name: Some(HOST),
+        ..Default::default()
+    };
+    let wire = Wire::start(app, &worker, app.harness.session())?;
+    wire.initialize().await?;
+    let host = Arc::new(Host {
+        wire,
+        threads: Default::default(),
+    });
+    *current = Some(host.clone());
+    Ok(host)
+}
+
+fn shared_home(app: &App) -> PathBuf {
+    app.root.join("codex/home")
+}
+
+/// Where the shared harness sees a path in its home.
+fn visible(app: &App, path: &Path) -> Result<String> {
+    let home = shared_home(app);
+    let relative = path.strip_prefix(&home)?;
+    Ok(engine::inside(&home, "/session")
+        .join(relative)
+        .display()
+        .to_string())
+}
+
+/// The harness home holding a session's native history.
+pub(super) fn home(app: &App, session: &str) -> PathBuf {
+    match app.harness.environment() {
+        Some(_) => shared_home(app),
+        None => app.root.join("sessions").join(session),
+    }
+}
+
+/// Locates a session's rollout, recorded relative to its harness home. A shared harness adopts
+/// rollouts that earlier versions kept in a home for each session.
+pub(super) async fn rollout(app: &App, session: &str, relative: &str) -> Result<PathBuf> {
+    let path = home(app, session).join(relative);
+    let own = app.root.join("sessions").join(session).join(relative);
+    if !tokio::fs::try_exists(&path).await? && tokio::fs::try_exists(&own).await? {
+        tokio::fs::create_dir_all(path.parent().context("Missing rollout directory")?).await?;
+        tokio::fs::copy(&own, &path).await?;
+    }
+    Ok(path)
+}
+
+impl Host {
+    pub(super) async fn call(&self, method: &str, params: Value) -> Result<Value> {
+        self.wire.call(method, params).await
+    }
+    /// Opens a run's native thread in its environment, loading it if the harness hasn't.
+    async fn open(
+        &self,
+        app: &App,
+        r: &Value,
+        resuming: bool,
+        environment: &environments::Registration,
+        cwd: &str,
+    ) -> Result<Opened> {
+        let session = field(r, "session")?;
+        let instructions = opt(r, "instructions");
+        let native = r["native"].as_str();
+        let mut carried = r["thread_instructions"].as_str().map(str::to_owned);
+        self.call(
+            "environment/add",
+            json!({"environmentId":environment.id,"execServerUrl":environment.url}),
+        )
+        .await?;
+        if let Some(native) = native
+            && self.threads.lock().unwrap().contains(native)
+        {
+            return Ok(Opened {
+                native: native.into(),
+                forked: false,
+                instructions: carried,
+                done: None,
+            });
+        }
+        let sandbox = if engine::local() {
+            "workspace-write"
+        } else {
+            "danger-full-access"
+        };
+        let mut params = json!({"cwd":cwd,"model":field(r, "model")?,"approvalPolicy":"never","sandbox":sandbox});
+        // Resuming and forking keep a thread's developer instructions, so only a new one takes them
+        let fork = match (native, r["fork_path"].as_str()) {
+            (None, Some(snapshot)) => {
+                let mut fork = params.clone();
+                fork["threadId"] = json!("");
+                fork["path"] = json!(visible(app, &rollout(app, session, snapshot).await?)?);
+                fork["excludeTurns"] = json!(true);
+                self.call("thread/fork", fork)
+                    .await
+                    .inspect_err(|e| eprintln!("Native session fork unavailable: {e}"))
+                    .ok()
+            }
+            _ => None,
+        };
+        let forked = fork.is_some();
+        let start = if let Some(native) = native {
+            params["threadId"] = json!(native);
+            params["excludeTurns"] = json!(!resuming);
+            if let Some(relative) = r["rollout"].as_str() {
+                params["path"] = json!(visible(app, &rollout(app, session, relative).await?)?);
+            }
+            self.call("thread/resume", params).await?
+        } else if let Some(reply) = fork {
+            carried = None;
+            reply
+        } else {
+            params["environments"] = json!([{"environmentId":environment.id,"cwd":cwd}]);
+            params["developerInstructions"] = json!(instructions);
+            carried = Some(instructions.into());
+            self.call("thread/start", params).await?
+        };
+        if let Some(path) = start["thread"]["path"].as_str()
+            && let Ok(relative) = Path::new(path).strip_prefix(visible(app, &shared_home(app))?)
+            && relative.starts_with("sessions")
+        {
+            execute(
+                &app.db,
+                "UPDATE sessions SET rollout=$2 WHERE id=$1",
+                &[session, &relative.to_string_lossy()],
+            )
+            .await?;
+        }
+        let native = field(&start["thread"], "id")?.to_string();
+        self.threads.lock().unwrap().insert(native.clone());
+        let done = resuming
+            .then(|| {
+                start["thread"]["turns"]
+                    .as_array()?
+                    .iter()
+                    .find(|t| t["id"] == r["native_turn"] && t["status"] == "completed")
+            })
+            .flatten()
+            .map(|old| {
+                old["items"]
+                    .as_array()
+                    .and_then(|items| items.iter().rev().find(|i| i["type"] == "agentMessage"))
+                    .map(|i| opt(i, "text").to_owned())
+                    .unwrap_or_default()
+            });
+        Ok(Opened {
+            native,
+            forked,
+            instructions: carried,
+            done,
+        })
+    }
+    /// Answers one prompt on `model` in a throwaway thread without tools.
+    async fn ask(&self, model: &str, prompt: &str) -> Result<String> {
+        let start = self
+            .call(
+                "thread/start",
+                json!({"model":model,"ephemeral":true,"environments":[],"approvalPolicy":"never","sandbox":"read-only"}),
+            )
+            .await?;
+        let thread = field(&start["thread"], "id")?.to_owned();
+        let mut events = self.wire.subscribe(&thread);
+        let answered = tokio::time::timeout(Duration::from_secs(120), async {
+            self.call(
+                "turn/start",
+                json!({"threadId":thread,"input":[{"type":"text","text":prompt}]}),
+            )
+            .await?;
+            let mut answer = String::new();
             loop {
-                let v = self.read().await?;
-                if v["method"] == "account/chatgptAuthTokens/refresh" {
-                    self.refresh(&v).await?;
-                    continue;
-                }
-                if v["id"] == id && v.get("method").is_none() {
-                    if let Some(e) = v.get("error") {
-                        bail!("Harness {method}: {e}");
+                let v = events.next().await?;
+                let p = &v["params"];
+                match opt(&v, "method") {
+                    "item/completed" if p["item"]["type"] == "agentMessage" => {
+                        answer = opt(&p["item"], "text").to_owned();
                     }
-                    return Ok(v["result"].clone());
+                    "turn/completed" if p["turn"]["status"] == "completed" => {
+                        return Ok(answer.trim().to_owned());
+                    }
+                    "turn/completed" => bail!("Harness turn ended: {}", p["turn"]["error"]),
+                    _ => {}
                 }
             }
         })
-        .await?
+        .await;
+        let _ = self
+            .call("thread/unsubscribe", json!({"threadId":thread}))
+            .await;
+        answered?
     }
 }
 
@@ -162,6 +506,9 @@ pub async fn small_model(
     let model: String = sqlx::query_scalar("SELECT small_model FROM model_settings")
         .fetch_one(&app.db)
         .await?;
+    if app.harness.environment().is_some() {
+        return host(app).await?.ask(&model, prompt).await;
+    }
     let home = tempfile::TempDir::new_in(&app.root)?;
     let launch = app.harness.prompt(&model, prompt);
     let lease = app.harness.prepare(app, home.path(), launch.protocol)?;
@@ -169,16 +516,13 @@ pub async fn small_model(
     env.extend(variables);
     env.extend(lease.env.clone());
     let args: Vec<&str> = launch.args.iter().map(String::as_str).collect();
-    let cmd = engine::command(
-        app,
-        root,
-        Some(home.path()),
-        &env,
-        None,
-        &launch.program,
-        &args,
-    )?;
-    engine::output(cmd).await
+    let worker = engine::Worker {
+        workspace: Some(root),
+        home: Some(home.path()),
+        env: &env,
+        ..Default::default()
+    };
+    engine::output(engine::command(app, &worker, &launch.program, &args)?).await
 }
 
 /// Refresh the harness's model catalogue now and then, so pickers read a warm cache
@@ -252,6 +596,7 @@ pub async fn supervise(app: App) -> Result<()> {
                 let _ = execute(&app.db, "UPDATE runs SET status='queued' WHERE id=$1 AND status='continuing'", &[&rid]).await;
                 if *app.shutdown.borrow(){let _=execute(&app.db,"UPDATE runs SET status='interrupted',token_digest=NULL WHERE id=$1 AND status='working'",&[&rid]).await;}
                 else if let Err(e)=outcome{eprintln!("Run {rid}: {e:#}");let _=chat::finish(&app,&rid,"failed",&e.to_string()).await;}
+                forget(&app,&rid).await;
             });
         }
     }
@@ -260,7 +605,7 @@ pub async fn supervise(app: App) -> Result<()> {
 }
 
 async fn drive(app: &App, rid: &str, token: &str, resuming: bool) -> Result<()> {
-    let r=one(&app.db,"SELECT to_jsonb(r)||jsonb_build_object('native',s.native,'thread',s.thread,'agent',s.agent,'mission',t.mission,'fork_path',s.fork_path,'surface',m.kind) FROM runs r JOIN sessions s ON s.id=r.session JOIN threads t ON t.id=s.thread JOIN missions m ON m.id=t.mission WHERE r.id=$1",&[rid]).await?;
+    let r=one(&app.db,"SELECT to_jsonb(r)||jsonb_build_object('native',s.native,'rollout',s.rollout,'thread_instructions',s.instructions,'thread',s.thread,'agent',s.agent,'mission',t.mission,'fork_path',s.fork_path,'surface',m.kind) FROM runs r JOIN sessions s ON s.id=r.session JOIN threads t ON t.id=s.thread JOIN missions m ON m.id=t.mission WHERE r.id=$1",&[rid]).await?;
     let mid = field(&r, "mission")?;
     let admitted: bool = sqlx::query_scalar(
         "SELECT can_chat($1,$2) AND EXISTS(SELECT 1 FROM members WHERE mission=$3 AND principal=$4)",
@@ -283,26 +628,19 @@ async fn drive(app: &App, rid: &str, token: &str, resuming: bool) -> Result<()> 
             broken["status"]["error"]
         );
     }
-    let session = field(&r, "session")?;
-    let home = app.root.join("sessions").join(session);
-    tokio::fs::create_dir_all(&home).await?;
     let context = app.root.join("contexts").join(rid);
     tokio::fs::create_dir_all(&context).await?;
-    // Codex discovers skills in its home and loads one only when its description
-    // fits the task. Install the run's set once, so an interrupted run keeps it.
-    let skills = home.join("skills").join("rally");
-    if tokio::fs::read_to_string(skills.join(".run"))
-        .await
-        .ok()
-        .as_deref()
-        != Some(rid)
-    {
+    // Harnesses discover skills in the workspace and load one only when its description fits the
+    // task. The run's set is fixed when it starts, so an interrupted run keeps it.
+    let skills = context.join("skills");
+    if !tokio::fs::try_exists(&skills).await? {
         let bundle = super::skills::bundle(app, mid, field(&r, "agent")?).await?;
-        let _ = tokio::fs::remove_dir_all(&skills).await;
-        rally_teams::materialize_skills(&skills, &bundle)?;
-        tokio::fs::write(skills.join(".run"), rid).await?;
+        let staged = context.join(id("skills"));
+        rally_teams::materialize_skills(&staged, &bundle)?;
+        tokio::fs::rename(staged, &skills).await?;
     }
-    let mut env = super::secrets::environment(app, mid, Some(field(&r, "agent")?)).await?;
+    let mut env = environment()?;
+    env.extend(super::secrets::environment(app, mid, Some(field(&r, "agent")?)).await?);
     let git = connections::Lease::new(
         app,
         connections::Scope::Run {
@@ -318,27 +656,67 @@ async fn drive(app: &App, rid: &str, token: &str, resuming: bool) -> Result<()> 
         ("RALLY_THREAD".into(), field(&r, "thread")?.into()),
         ("RALLY_RUN".into(), rid.into()),
     ]);
-    let name = format!("rally-{rid}");
+    let mounts = vec![
+        (context.clone(), "/rally/context"),
+        (skills, "/workspace/.agents/skills"),
+    ];
     let launch = app.harness.session();
     let protocol = launch.protocol;
-    let mut w = Wire::start(app, &root, &home, launch, env, Some(&name))?;
     let mut shutdown = app.shutdown.clone();
-    let result = tokio::select! {
-        r=conversation(app,&r,resuming,protocol,&mut w,&root,&context)=>r.map(Some),
-        _=shutdown.changed()=>Ok(None)
-    };
-    let tail = w.finish(Some(&name)).await;
-    let finished = result.map_err(|e| {
-        if tail.is_empty() {
-            e
-        } else {
-            anyhow::anyhow!("{e:#} ({tail})")
+    let finished = match app.harness.environment() {
+        // The shared harness works in this run's own environment, which ends with the run
+        Some(tools) => {
+            let host = host(app).await?;
+            let environment = environments::register(app, rid, tools, root.clone(), mounts, env);
+            let attached = Some((host.as_ref(), &environment));
+            tokio::select! {
+                r=conversation(app,&r,resuming,protocol,&host.wire,attached,&root,&context)=>r.map(Some),
+                _=shutdown.changed()=>Ok(None)
+            }?
         }
-    })?;
+        None => {
+            let home = app.root.join("sessions").join(field(&r, "session")?);
+            tokio::fs::create_dir_all(&home).await?;
+            let name = format!("rally-{rid}");
+            let worker = engine::Worker {
+                workspace: Some(&root),
+                home: Some(&home),
+                mounts,
+                env: &env,
+                name: Some(&name),
+            };
+            let w = Wire::start(app, &worker, launch)?;
+            let result = tokio::select! {
+                r=conversation(app,&r,resuming,protocol,&w,None,&root,&context)=>r.map(Some),
+                _=shutdown.changed()=>Ok(None)
+            };
+            let tail = w.finish(Some(&name)).await;
+            result.map_err(|e| {
+                if tail.is_empty() {
+                    e
+                } else {
+                    anyhow::anyhow!("{e:#} ({tail})")
+                }
+            })?
+        }
+    };
     if let Some((status, body)) = finished {
         chat::finish(app, rid, status, &body).await?;
     }
     Ok(())
+}
+
+/// Removes a finished run's context, which only that run's environment mounts.
+async fn forget(app: &App, rid: &str) {
+    let finished = sqlx::query_scalar::<_, bool>(
+        "SELECT status IN ('done','failed','stopped') FROM runs WHERE id=$1",
+    )
+    .bind(rid)
+    .fetch_one(&app.db)
+    .await;
+    if finished.unwrap_or(false) {
+        let _ = tokio::fs::remove_dir_all(app.root.join("contexts").join(rid)).await;
+    }
 }
 
 fn acp_option<'a>(options: &'a Value, category: &str) -> Option<&'a Value> {
@@ -349,7 +727,7 @@ fn acp_option<'a>(options: &'a Value, category: &str) -> Option<&'a Value> {
 }
 
 async fn configure_acp_model(
-    wire: &mut Wire,
+    wire: &Wire,
     session: &str,
     mut settings: Value,
     model: &str,
@@ -413,7 +791,8 @@ async fn conversation(
     r: &Value,
     resuming: bool,
     protocol: Protocol,
-    w: &mut Wire,
+    w: &Wire,
+    attached: Option<(&Host, &environments::Registration)>,
     root: &Path,
     context: &Path,
 ) -> Result<(&'static str, String)> {
@@ -422,21 +801,20 @@ async fn conversation(
     let mid = field(r, "mission")?;
     let model = field(r, "model")?;
     let effort = field(r, "effort")?;
-    let cwd = if engine::local() {
-        root.to_string_lossy().to_string()
-    } else {
-        "/workspace".into()
-    };
-    let files = if engine::local() {
-        context.to_string_lossy().to_string()
-    } else {
-        "/rally/context".into()
-    };
+    let cwd = engine::inside(root, "/workspace")
+        .to_string_lossy()
+        .into_owned();
+    let files = engine::inside(context, "/rally/context")
+        .display()
+        .to_string();
     // The agent's own instructions; Rally's guidance reaches it as skills
     let instructions = opt(r, "instructions");
     let native = r["native"].as_str();
     let native_id;
     let mut forked = false;
+    // Developer instructions are fixed when a native thread starts; later revisions follow as
+    // trusted application context, which Codex records as developer messages
+    let mut revised = false;
     let acp = protocol == Protocol::Acp;
     if acp {
         let init=w.call("initialize",json!({"protocolVersion":1,"clientCapabilities":{"elicitation":{"form":{}}},"clientInfo":{"name":"rally","version":env!("CARGO_PKG_VERSION")}})).await?;
@@ -468,78 +846,22 @@ async fn conversation(
         }
         configure_acp_model(w, &native_id, result, model, effort).await?;
     } else {
-        w.initialize().await?;
-        let sandbox = if engine::local() {
-            "workspace-write"
-        } else {
-            "danger-full-access"
-        };
-        // Each run starts a fresh app-server, so these also refresh a resumed or forked thread
-        let mut params = json!({"cwd":cwd,"model":model,"developerInstructions":instructions,"approvalPolicy":"never","sandbox":sandbox});
-        let method = if let Some(native) = native {
-            params["threadId"] = json!(native);
-            params["excludeTurns"] = json!(!resuming);
-            "thread/resume"
-        } else {
-            "thread/start"
-        };
-        let start = if native.is_none()
-            && let Some(snapshot) = r["fork_path"].as_str()
-        {
-            let home = if engine::local() {
-                app.root.join("sessions").join(session)
-            } else {
-                PathBuf::from("/session")
-            };
-            let mut fork = params.clone();
-            fork["threadId"] = json!("");
-            fork["path"] = json!(home.join(snapshot));
-            fork["excludeTurns"] = json!(true);
-            match w.call("thread/fork", fork).await {
-                Ok(reply) => {
-                    forked = true;
-                    reply
-                }
-                Err(e) => {
-                    eprintln!("Native session fork unavailable: {e}");
-                    w.call(method, params).await?
-                }
-            }
-        } else {
-            w.call(method, params).await?
-        };
-        if let Some(path) = start["thread"]["path"].as_str() {
-            let home = if engine::local() {
-                app.root.join("sessions").join(session)
-            } else {
-                PathBuf::from("/session")
-            };
-            if let Ok(relative) = Path::new(path).strip_prefix(home)
-                && relative.starts_with("sessions")
-            {
-                execute(
-                    &app.db,
-                    "UPDATE sessions SET rollout=$2 WHERE id=$1",
-                    &[session, &relative.to_string_lossy()],
-                )
-                .await?;
-            }
+        let (host, environment) =
+            attached.context("Codex app-server runs in the shared harness")?;
+        let opened = host.open(app, r, resuming, environment, &cwd).await?;
+        if let Some(last) = opened.done {
+            return Ok(("done", last));
         }
-        native_id = field(&start["thread"], "id")?.to_string();
-        if resuming
-            && let Some(old) = start["thread"]["turns"].as_array().and_then(|ts| {
-                ts.iter()
-                    .find(|t| t["id"] == r["native_turn"] && t["status"] == "completed")
-            })
-        {
-            let last = old["items"]
-                .as_array()
-                .and_then(|items| items.iter().rev().find(|i| i["type"] == "agentMessage"))
-                .map(|i| opt(i, "text"))
-                .unwrap_or_default();
-            return Ok(("done", last.to_owned()));
-        }
+        native_id = opened.native;
+        forked = opened.forked;
+        revised = opened.instructions.as_deref() != Some(instructions);
     }
+    // A shared harness routes messages by native thread; a dedicated one sends them all here
+    let route = if attached.is_some() {
+        native_id.clone()
+    } else {
+        String::new()
+    };
     sqlx::query("UPDATE sessions SET native=$2,through_id=CASE WHEN $3 THEN greatest(through_id,fork_through) ELSE through_id END WHERE id=$1").bind(session).bind(&native_id).bind(forked).execute(&app.db).await?;
     let trigger = r["next_input"]
         .as_i64()
@@ -586,6 +908,7 @@ async fn conversation(
             addressed.get::<Value, _>("links")
         )
     };
+    let mut events = w.subscribe(&route);
     let turn;
     let mut prompt_id = 0;
     if acp {
@@ -593,6 +916,7 @@ async fn conversation(
             .request(
                 "session/prompt",
                 json!({"sessionId":native_id,"prompt":[{"type":"text","text":prompt}]}),
+                &route,
             )
             .await?;
         turn = String::new();
@@ -602,7 +926,10 @@ async fn conversation(
                 "turn/start",
                 json!({
                     "threadId":native_id,
+                    "model":model,
                     "effort":effort,
+                    "environments":attached.map(|(_, e)| json!([{"environmentId":e.id,"cwd":cwd}])),
+                    "additionalContext":revised.then(|| json!({"rally_instructions":{"kind":"application","value":instructions}})),
                     "input":[{"type":"text","text":prompt}]
                 }),
             )
@@ -622,6 +949,11 @@ async fn conversation(
         .bind(&turn)
         .execute(&mut *tx)
         .await?;
+    sqlx::query("UPDATE sessions SET instructions=$2 WHERE id=$1")
+        .bind(session)
+        .bind(instructions)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     let mut partial = if resuming {
         opt(r, "partial").to_string()
@@ -635,7 +967,7 @@ async fn conversation(
     let mut steering = std::collections::HashMap::<i64, i64>::new();
     loop {
         tokio::select! {
-            msg=w.read()=>{
+            msg=events.next()=>{
                 let v=msg?;let p=&v["params"];
                 if let Some(request)=v["id"].as_i64().and_then(|i|steering.remove(&i)){
                     if let Some(e)=v.get("error"){
@@ -653,7 +985,6 @@ async fn conversation(
                 }
                 let quiet=partial.is_empty();
                 match opt(&v,"method"){
-                    "account/chatgptAuthTokens/refresh"=>w.refresh(&v).await?,
                     "item/agentMessage/delta"=>{partial.push_str(opt(p,"delta"));dirty=true;}
                     "thread/compacted"|"item/completed" if v["method"]=="thread/compacted" || p["item"]["type"]=="contextCompaction"=>{
                         chat::record_work(app,rid,"Context compacted",&format!("compaction:{turn}"),"event").await?;
@@ -684,16 +1015,16 @@ async fn conversation(
                     publish(app,rid,mid,&partial).await?;dirty=false;
                 }
                 let state:String=sqlx::query_scalar("SELECT status FROM runs WHERE id=$1").bind(rid).fetch_one(&app.db).await?;
-                if state=="stopping"{return Ok(("stopped", String::new()));}
+                if state=="stopping"{protocol.interrupt(w,&route,&native_id,&turn).await;return Ok(("stopped", String::new()));}
                 for input in sqlx::query("SELECT m.id,m.author,m.body,m.native_reply FROM run_inputs i JOIN messages m ON m.id=i.message WHERE i.run=$1 AND NOT i.sent ORDER BY i.id").bind(rid).fetch_all(&app.db).await?{
                     let id:i64=input.get("id");if completed_steers.contains(&id) || steering.values().any(|v|*v==id){continue;}
                     let text=format!("{} steers: {}",input.get::<String,_>("author"),input_text(&input));
-                    let key=protocol.steer(w,&native_id,&turn,&text).await?;
+                    let key=protocol.steer(w,&route,&native_id,&turn,&text).await?;
                     steering.insert(key,id);
                 }
                 for q in sqlx::query("SELECT id,request,answer FROM questions WHERE run=$1 AND answer IS NOT NULL AND NOT sent").bind(rid).fetch_all(&app.db).await?{
                     let request:Value=q.get("request");let answer:Value=q.get("answer");
-                    if request.is_null(){protocol.steer(w,&native_id,&turn,&format!("Answer to the queued question: {answer}")).await?;}
+                    if request.is_null(){protocol.steer(w,&route,&native_id,&turn,&format!("Answer to the queued question: {answer}")).await?;}
                     else {let result=protocol.answer(answer);
                         w.send(json!({"jsonrpc":"2.0","id":request,"result":result})).await?;}
                     execute(&app.db,"UPDATE questions SET sent=true WHERE id=$1",&[q.get("id")]).await?;
@@ -739,16 +1070,42 @@ fn input_text(message: &sqlx::postgres::PgRow) -> String {
 }
 
 impl Protocol {
-    /// Adds input to the turn in progress.
-    async fn steer(self, w: &mut Wire, native: &str, turn: &str, text: &str) -> Result<i64> {
+    /// Adds input to the turn in progress, answered on `route`.
+    async fn steer(
+        self,
+        w: &Wire,
+        route: &str,
+        native: &str,
+        turn: &str,
+        text: &str,
+    ) -> Result<i64> {
         if self == Protocol::Acp {
-            w.request("_session/steering",json!({"sessionId":native,"prompt":[{"type":"text","text":text}],"_meta":{"steering":{"idleBehavior":"promptRequired"}}})).await
+            w.request("_session/steering",json!({"sessionId":native,"prompt":[{"type":"text","text":text}],"_meta":{"steering":{"idleBehavior":"promptRequired"}}}),route).await
         } else {
             w.request(
                 "turn/steer",
                 json!({"threadId":native,"expectedTurnId":turn,"input":[{"type":"text","text":text}]}),
+                route,
             )
             .await
+        }
+    }
+    /// Stops the turn in progress; a shared harness otherwise keeps working on it.
+    async fn interrupt(self, w: &Wire, route: &str, native: &str, turn: &str) {
+        let sent = if self == Protocol::Acp {
+            w.send(json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":native}}))
+                .await
+        } else {
+            w.request(
+                "turn/interrupt",
+                json!({"threadId":native,"turnId":turn}),
+                route,
+            )
+            .await
+            .map(drop)
+        };
+        if let Err(e) = sent {
+            eprintln!("Harness interrupt for {native}: {e:#}");
         }
     }
     /// The reply to a harness request for user input.

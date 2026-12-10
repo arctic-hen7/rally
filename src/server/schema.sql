@@ -302,6 +302,8 @@ ALTER TABLE jobs ADD COLUMN IF NOT EXISTS policy jsonb;
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS fork_through bigint NOT NULL DEFAULT 0;
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS fork_path text;
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS rollout text;
+-- The developer instructions a session's native thread carries, when known
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS instructions text;
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS routine_dispatch boolean NOT NULL DEFAULT false;
 ALTER TABLE threads ADD COLUMN IF NOT EXISTS native_titled boolean NOT NULL DEFAULT false;
 CREATE TABLE IF NOT EXISTS voice_settings (
