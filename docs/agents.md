@@ -14,7 +14,7 @@ Live voice lets you talk with an agent in real time. Owners and admins choose a 
 
 ## Configure the shared environment
 
-Release installations use the bundled worker image. To add system tools such as `tea`, `mise`, or project compilers, build an image derived from `ghcr.io/arctic-hen7/rally-runtime:<release-tag>`, set `RALLY_RUNTIME_IMAGE` in the installation's `.env`, and recreate the server. The source checkout also supports editing the worker Containerfile in `./runtime` or selecting your own build context with `RALLY_RUNTIME_DIR`. Repositories may carry their own tool versions, scripts and skills.
+Published installations use the worker image their server names. To add system tools such as `tea`, `mise`, or project compilers, build an image derived from `ghcr.io/arctic-hen7/rally-runtime` with the same tag as your server, such as a release tag or `edge`, set `RALLY_RUNTIME_IMAGE` in the installation's `.env`, and recreate the server. The source checkout also supports editing the worker Containerfile in `./runtime` or selecting your own build context with `RALLY_RUNTIME_DIR`. Repositories may carry their own tool versions, scripts and skills.
 
 Keep secret files outside the build context. Pass host paths in `RALLY_RUNTIME_MOUNTS` as a JSON array of Podman bind specifications and environment variables in `RALLY_RUNTIME_ENV` as a JSON object. These settings apply to agents and arbitrary routine scripts. Everyone who can author a routine must be trusted with any credentials available inside the shared environment. Use personal Git connections for hosted repository access. Operator-managed secret stores can deliver the mounted files. The engine socket belongs only in the server.
 

@@ -22,7 +22,7 @@ just dev-frontend
 
 Open **http://127.0.0.1:5173** and use the code in `.rally-dev/bootstrap-secret` to create the first owner. Vite hot-reloads frontend edits. Restart `just dev-backend` when you want to rebuild Rust changes. Run CLI commands with `just dev-cli`, for example `just dev-cli whoami`. Rebuild the worker image with `just dev-image`.
 
-PostgreSQL runs in the `rally-dev-db` Podman container on `127.0.0.1:5433` and persists in a volume of the same name. Stop it with `just dev-db-stop`. The next `just dev-backend` starts it again. Override `RALLY_DEV_DB_CONTAINER` and `RALLY_DEV_DB_PORT` to run a separate database. The backend port defaults to `8788` and can be set with `RALLY_DEV_PORT`. For a custom provider, see the [installation guide](installation.md).
+PostgreSQL runs in the `rally-dev-db` Podman container on `127.0.0.1:5433` and persists in a volume of the same name. Stop it with `just db-stop`. The next `just dev-backend` starts it again. Override `RALLY_DEV_DB_CONTAINER` and `RALLY_DEV_DB_PORT` to run a separate database. The backend port defaults to `8788` and can be set with `RALLY_DEV_PORT`. For a custom provider, see the [installation guide](installation.md).
 
 ## Exercise the packaged stack
 
@@ -97,7 +97,7 @@ Every ref runs the Rust and frontend builds and the PostgreSQL/Chromium integrat
 
 The worker image is published once per `runtime/` build context and architecture as `rally-runtime:tree-<hash>-<arch>`, and each server image names its worker that way. A commit that leaves `runtime/` unchanged reuses the published worker, so images derived from it keep their layer cache. The worker also receives the server's version and channel tags.
 
-Superseded runs on other branches and pull requests are cancelled. On `main`, a running build finishes and the newest waiting commit builds next, so edge keeps up with rapid commits. Edge builds are never published to crates.io or GitHub Releases. To follow edge, use `ghcr.io/arctic-hen7/rally:edge` as the server image, or pin an exact `v0.0.0-edge.…` tag. `rally-server --version` reports the running build. Edge servers update the database schema from `main` on startup, so back up before moving to a newer build.
+Superseded runs on other branches and pull requests are cancelled. On `main`, a running build finishes and the newest waiting commit builds next, so edge keeps up with rapid commits. Edge builds are never published to crates.io or GitHub Releases. To run them, see [Follow unreleased builds](installation.md#follow-unreleased-builds).
 
 A release produces a standalone `rally-cli-<tag>-<platform>` binary and SHA-256 checksum for each of Linux x86-64, Linux ARM64, Intel Mac and Apple Silicon. Each platform also has a release archive. Linux archives include the server, CLI, web app, worker context and docs. Stable releases also move the `latest` image tags. After the images and crates.io package are published, the workflow attaches the standalone binaries, archives, deployment bundle (`rally-compose.tar.gz`) and checksums to the GitHub release.
 

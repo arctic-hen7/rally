@@ -29,7 +29,7 @@ The deployment Compose file reads the installation's `.env` into the server. Set
 | `RALLY_PODMAN_SOCKET` | Dedicated rootless socket mounted into the server. Access to it gives the server control of this user's containers and file mounts. Work containers receive only the configured mounts. |
 | `RALLY_NETWORK` | Network shared by the server and workers. Give each installation its own network, data path, database and Compose project name. Installations on the same host can reuse the published images. |
 | `RALLY_URL` | Public browser and CLI origin, including the scheme. Defaults to `http://localhost:8787`. |
-| `RALLY_RUNTIME_IMAGE` | Optional replacement worker image. The published server supplies its matching release by default. |
+| `RALLY_RUNTIME_IMAGE` | Optional replacement worker image. Each published server supplies its matching worker by default. |
 | `RALLY_RUNTIME_MODE`, `RALLY_BUILD_DIR` | Release images use `pull` and fetch missing images. To build at startup, select `build`, mount your build context into the server, set `RALLY_BUILD_DIR` to its container path and choose your own local `RALLY_RUNTIME_IMAGE` tag. |
 | `RALLY_RUNTIME_ENV`, `RALLY_RUNTIME_MOUNTS` | Additional worker environment (JSON object) and Podman bind mounts (JSON array). Mount sources use host paths. The shared `rally-harness` container receives neither. |
 | `RALLY_ADAPTER`, `RALLY_WORKERS` | Hosted harness (`codex` or `acp`) and maximum simultaneous agent runs (default 4). |
@@ -78,6 +78,12 @@ podman-compose -p rally up -d --no-deps server
 ```
 
 Startup applies the bundled schema and obtains the worker image selected by the new server. A graceful shutdown records interrupted mission runs for the next startup.
+
+### Follow unreleased builds
+
+Every commit to `main` that passes CI publishes AMD64 server and worker images tagged `edge` and with an exact build version, such as `v0.0.0-edge.812.g5e7f87d`. The newest ten builds stay available. Edge builds have no release bundle and carry no guarantees beyond CI. To follow them, set `RALLY_VERSION=edge` in `.env` and take `compose.yml` from `examples/` on `main`.
+
+Each edge server applies its schema on startup, so back up as described above before every upgrade, then upgrade with the same commands. `podman-compose -p rally exec server rally-server --version` reports the running build. To return to an earlier build, restore the backup taken before the upgrade and set `RALLY_VERSION` to that build's version tag.
 
 ### Upgrading repositories to personal connections
 
