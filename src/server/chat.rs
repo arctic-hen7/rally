@@ -433,8 +433,8 @@ pub async fn finish(app: &App, rid: &str, status: &str, body: &str) -> Result<()
             return Ok(());
         }
     }
-    // A live call speaks the result instead, and posts it if the call ends first
-    let spoken = sqlx::query("UPDATE voice_delegations d SET result=$2 FROM voice_calls c WHERE d.run=$1 AND c.id=d.call AND c.active")
+    // A live call also speaks the result
+    sqlx::query("UPDATE voice_delegations d SET result=$2 FROM voice_calls c WHERE d.run=$1 AND c.id=d.call AND c.active")
         .bind(rid)
         .bind(match status {
             "done" => body.to_owned(),
@@ -442,10 +442,8 @@ pub async fn finish(app: &App, rid: &str, status: &str, body: &str) -> Result<()
             _ => "The work was stopped.".to_owned(),
         })
         .execute(&mut *tx)
-        .await?
-        .rows_affected()
-        > 0;
-    let msg = if status == "done" && !body.is_empty() && !spoken {
+        .await?;
+    let msg = if status == "done" && !body.is_empty() {
         message(&mut tx, tid, name, r.get("agent"), "agent", body, Some(rid)).await?
     } else {
         None

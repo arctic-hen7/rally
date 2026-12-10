@@ -3,7 +3,10 @@
 use super::*;
 use futures_util::{SinkExt, StreamExt};
 use harness::{Clip, ServiceError};
-use std::{collections::HashSet, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream,
     tungstenite::{Message, client::IntoClientRequest},
@@ -136,6 +139,7 @@ impl voice::RealtimeProvider for Live {
             LiveCall {
                 socket,
                 seen: HashSet::new(),
+                deliveries: HashMap::new(),
             },
         ))
     }
@@ -146,14 +150,18 @@ pub struct LiveCall {
     socket: WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>,
     // Attaching replays the last few seconds of events, which keep their IDs
     seen: HashSet<String>,
+    /// Delegations whose updates are still reaching the model, by the event that sent them.
+    deliveries: HashMap<String, String>,
 }
 impl LiveCall {
-    async fn send(&mut self, mut event: Value) -> Result<()> {
-        event["event_id"] = json!(id("evt"));
+    /// Sends an event, returning its ID.
+    async fn send(&mut self, mut event: Value) -> Result<String> {
+        let event_id = id("evt");
+        event["event_id"] = json!(event_id);
         self.socket
             .send(Message::Text(event.to_string().into()))
             .await?;
-        Ok(())
+        Ok(event_id)
     }
     /// Reads the next event, or `None` once the session has ended.
     async fn event(&mut self) -> Result<Option<Value>> {
@@ -180,6 +188,7 @@ impl LiveCall {
 impl voice::RealtimeCall for LiveCall {
     async fn next(&mut self) -> Result<Option<CallEvent>> {
         while let Some(event) = self.event().await? {
+            let at = event["start_ms"].as_u64().unwrap_or_default();
             let speaker = match opt(&event, "type") {
                 "session.input_transcript.delta" => Speaker::Person,
                 "session.output_transcript.delta" => Speaker::Agent,
@@ -187,6 +196,14 @@ impl voice::RealtimeCall for LiveCall {
                     return Ok(Some(CallEvent::Delegation(
                         field(&event["delegation"], "id")?.to_owned(),
                     )));
+                }
+                "session.commentary.appended" => {
+                    if let Some(delegation) = self.deliveries.remove(opt(&event, "client_event_id"))
+                        && event["start_ms"].is_u64()
+                    {
+                        return Ok(Some(CallEvent::Delivered(delegation, at)));
+                    }
+                    continue;
                 }
                 "error" => {
                     eprintln!("GPT-Live: {}", event["error"]);
@@ -197,18 +214,27 @@ impl voice::RealtimeCall for LiveCall {
             return Ok(Some(CallEvent::Speech(
                 speaker,
                 opt(&event, "delta").to_owned(),
+                at,
             )));
         }
         Ok(None)
     }
     async fn acknowledge(&mut self, delegation: &str) -> Result<()> {
         // Empty thinking cancels the spoken filler while the agent works
-        self.send(json!({"type":"session.thinking.append","delegation_id":delegation,"content":""}))
-            .await
+        self.send(
+            json!({"type":"session.thinking.append","delegation_id":delegation,"content":""}),
+        )
+        .await?;
+        Ok(())
     }
     async fn deliver(&mut self, delegation: Option<&str>, content: &str) -> Result<()> {
-        self.send(json!({"type":"session.commentary.append","delegation_id":delegation,"content":content}))
-            .await
+        let event = self
+            .send(json!({"type":"session.commentary.append","delegation_id":delegation,"content":content}))
+            .await?;
+        if let Some(delegation) = delegation {
+            self.deliveries.insert(event, delegation.into());
+        }
+        Ok(())
     }
     async fn close(&mut self) -> Result<()> {
         self.send(json!({"type":"session.close"})).await?;

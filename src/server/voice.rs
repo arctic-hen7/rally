@@ -1,7 +1,12 @@
 //! Live voice conversations with an agent, through a configurable realtime voice provider.
 
 use super::*;
-use std::{collections::HashMap, future::Future, sync::Mutex as StdMutex, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    future::Future,
+    sync::Mutex as StdMutex,
+    time::Duration,
+};
 use tokio::{sync::oneshot, time::Instant};
 
 /// A full-duplex voice model that hands work to a Rally agent.
@@ -49,10 +54,12 @@ pub enum Speaker {
     Agent,
 }
 pub enum CallEvent {
-    /// More of what someone is saying.
-    Speech(Speaker, String),
+    /// More of what someone is saying, from this many milliseconds into the call.
+    Speech(Speaker, String, u64),
     /// The voice model wants the agent to act on the conversation so far.
     Delegation(String),
+    /// What was delivered for a delegation reached the voice model, this many milliseconds into the call.
+    Delivered(String, u64),
 }
 
 /// The installation's realtime voice provider.
@@ -181,6 +188,8 @@ async fn start(app: &App, a: &Actor, d: &Value) -> Result<Value> {
         spoken: Instant::now(),
         lines: 0,
         request: None,
+        answered: HashSet::new(),
+        reading: None,
     };
     let opened = match provider {
         Provider::OpenAi { key } => {
@@ -259,6 +268,10 @@ struct Conversation {
     lines: u32,
     /// The person's latest message, which any delegation acts on.
     request: Option<i64>,
+    /// Delegations whose finished work has been handed to the voice model.
+    answered: HashSet<String>,
+    /// When the voice model began reading out finished work, until the person speaks up.
+    reading: Option<u64>,
 }
 
 impl Conversation {
@@ -277,8 +290,13 @@ impl Conversation {
             loop {
                 tokio::select! {
                     event = call.next() => match event? {
-                        Some(CallEvent::Speech(speaker, text)) => self.hear(speaker, &text).await?,
+                        Some(CallEvent::Speech(speaker, text, at)) => self.hear(speaker, &text, at).await?,
                         Some(CallEvent::Delegation(delegation)) => self.delegate(&mut call, &delegation).await?,
+                        Some(CallEvent::Delivered(delegation, at)) => {
+                            if self.answered.remove(&delegation) {
+                                self.reading.get_or_insert(at);
+                            }
+                        }
                         None => return Ok(()),
                     },
                     _ = tick.tick() => {
@@ -311,18 +329,25 @@ impl Conversation {
         }
     }
 
-    async fn hear(&mut self, speaker: Speaker, text: &str) -> Result<()> {
+    async fn hear(&mut self, speaker: Speaker, text: &str, at: u64) -> Result<()> {
         self.spoken = Instant::now();
+        let reading = self.reading.is_some_and(|start| at >= start);
         if speaker == Speaker::Person {
             // Brief sounds the agent makes while the person talks are listening, not replies
-            if !self.heard.is_empty() && self.said.split_whitespace().count() <= 2 {
+            if !self.heard.is_empty() && !substantive(&self.said) {
                 self.said.clear();
             }
             self.flush(Speaker::Agent).await?;
             self.heard.push_str(text);
+            if reading && substantive(&self.heard) {
+                self.reading = None;
+            }
         } else {
-            self.said.push_str(text);
-            if self.said.split_whitespace().count() > 2 {
+            // A read-out of finished work stays out of the conversation, which already has it in full
+            if !reading {
+                self.said.push_str(text);
+            }
+            if reading || substantive(&self.said) {
                 self.flush(Speaker::Person).await?;
             }
         }
@@ -430,9 +455,15 @@ impl Conversation {
                 .bind(&delegation)
                 .execute(&self.app.db)
                 .await?;
+            self.answered.insert(delegation);
         }
         Ok(())
     }
+}
+
+/// Whether speech is more than a brief sound of listening.
+fn substantive(speech: &str) -> bool {
+    speech.split_whitespace().count() > 2
 }
 
 /// Fits a result within the voice model's 500-token update.
@@ -445,42 +476,15 @@ fn speakable(result: &str) -> String {
     format!("{start}…\n(The full answer continues in the conversation.)")
 }
 
-/// Ends a call, posting any finished work the voice model didn't get to say.
+/// Ends a call. Finished work is already in the conversation, whether or not it was said.
 async fn settle(app: &App, call: &str) -> Result<()> {
-    let mut tx = app.db.begin().await?;
-    let Some((tid, mid)) = sqlx::query_as::<_, (String, String)>("SELECT c.thread,t.mission FROM voice_calls c JOIN threads t ON t.id=c.thread WHERE c.id=$1")
+    let mission: Option<String> = sqlx::query_scalar("UPDATE voice_calls c SET active=false FROM threads t WHERE c.id=$1 AND t.id=c.thread RETURNING t.mission")
         .bind(call)
-        .fetch_optional(&mut *tx)
-        .await?
-    else {
-        return Ok(());
-    };
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
-        .bind(&tid)
-        .execute(&mut *tx)
+        .fetch_optional(&app.db)
         .await?;
-    sqlx::query("UPDATE voice_calls SET active=false WHERE id=$1")
-        .bind(call)
-        .execute(&mut *tx)
-        .await?;
-    let pending = sqlx::query("UPDATE voice_delegations d SET delivered=true FROM runs r JOIN sessions s ON s.id=r.session JOIN agents a ON a.id=s.agent WHERE d.call=$1 AND d.result IS NOT NULL AND NOT d.delivered AND r.id=d.run AND r.status='done' RETURNING d.run,d.result,a.id AS agent,a.name")
-        .bind(call)
-        .fetch_all(&mut *tx)
-        .await?;
-    for row in pending {
-        chat::message(
-            &mut tx,
-            &tid,
-            row.get("name"),
-            row.get("agent"),
-            "agent",
-            row.get("result"),
-            Some(row.get("run")),
-        )
-        .await?;
+    if let Some(mission) = mission {
+        let _ = app.events.send(mission);
     }
-    tx.commit().await?;
-    let _ = app.events.send(mid);
     Ok(())
 }
 
