@@ -555,6 +555,42 @@ class Suite:
             flush=True,
         )
 
+    def harness_recycling(self):
+        """A worn shared harness restarts between runs, or drains and interrupts them once
+        overdue, and every conversation carries on in the new process."""
+        stopped = lambda: (self.root / "data/codex/home/harness.log").read_text().count("stop")
+        status = lambda rid: self.req("run.show", {"run": rid})
+        post = lambda thread, body: self.req(
+            "post", {"thread": thread, "body": body, "mentions": [self.agent]}
+        )["runs"][0]
+        self.stop()
+        self.env.update(RALLY_HARNESS_RECYCLE="1", RALLY_HARNESS_DRAIN="2")
+        self.server()
+        restarts = stopped()
+        first = post(self.mid, "Wear out the harness")
+        wait(lambda: status(first)["status"] == "done", "Run in the worn harness did not finish")
+        wait(lambda: stopped() > restarts, "Idle worn harness did not restart")
+        restarts = stopped()
+        second = post(self.mid, "Continue in a fresh harness")
+        wait(lambda: status(second)["status"] == "done", "Run after the restart did not finish")
+        assert self.fixture(second) == self.fixture(first)
+        wait(lambda: stopped() > restarts, "Idle worn harness did not restart again")
+        # Busy past twice the limit, new runs wait while the old harness drains, then it restarts
+        held = post(self.mid, "HOLD through a restart")
+        wait(lambda: "Working" in status(held)["partial"], "Held run did not start")
+        other = self.req("thread.create", {"mission": self.mid, "title": "Recycling"})["id"]
+        overdue = post(other, "HOLD in another conversation")
+        late = post(self.req("thread.create", {"mission": self.mid})["id"], "Arrive while draining")
+        for rid in (held, overdue):
+            wait(lambda: status(rid)["status"] == "done", "Interrupted run did not resume")
+            assert "Continued in the same native session." in status(rid)["partial"]
+        wait(lambda: status(late)["status"] == "done", "Run queued during the drain did not finish")
+        self.stop()
+        for key in ("RALLY_HARNESS_RECYCLE", "RALLY_HARNESS_DRAIN"):
+            self.env.pop(key)
+        self.server()
+        print("Passed: harness recycling between runs, drained restarts and resumed conversations", flush=True)
+
     def git_and_skills(self):
         gitdir = self.root / "git"
         gitdir.mkdir()
@@ -838,6 +874,7 @@ def main():
                 suite.workspace_settings()
                 suite.oidc()
                 suite.conversations()
+                suite.harness_recycling()
                 personal_chats.contract(suite, wait)
                 suite.git_and_skills()
                 suite.routines()

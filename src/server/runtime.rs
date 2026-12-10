@@ -8,9 +8,9 @@ use std::{
     process::Stdio,
     sync::{
         Mutex as StdMutex, Weak,
-        atomic::{AtomicI64, Ordering},
+        atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
@@ -264,6 +264,10 @@ pub(super) struct Host {
     wire: Arc<Wire>,
     /// Native threads loaded in the harness, which stay loaded between runs.
     threads: StdMutex<std::collections::HashSet<String>>,
+    /// Runs and prompts served. Each leaves an environment or thread that only a restart releases.
+    served: AtomicUsize,
+    /// Set when Rally restarts the harness, so the runs it cuts short resume.
+    retired: AtomicBool,
 }
 
 /// A run's native thread, ready for its turn.
@@ -305,10 +309,72 @@ pub(super) async fn host(app: &App) -> Result<Arc<Host>> {
     let host = Arc::new(Host {
         wire,
         threads: Default::default(),
+        served: Default::default(),
+        retired: Default::default(),
     });
     *current = Some(host.clone());
     Ok(host)
 }
+
+/// Restarts the shared harness to shed what it accumulates, preferring a moment nothing uses it.
+struct Recycling {
+    /// Uses after which the harness restarts once nothing is using it.
+    after: usize,
+    /// How long new runs wait for in-flight ones once it has served twice that, before it
+    /// restarts anyway and the runs it interrupts resume.
+    drain: Duration,
+    draining: Option<Instant>,
+}
+
+impl Recycling {
+    fn new() -> Result<Self> {
+        Ok(Self {
+            after: var("RALLY_HARNESS_RECYCLE", "100").parse::<usize>()?.max(1),
+            drain: Duration::from_secs(var("RALLY_HARNESS_DRAIN", "120").parse()?),
+            draining: None,
+        })
+    }
+    /// Restarts a worn harness if it can, and returns whether new runs should wait meanwhile.
+    async fn check(&mut self, app: &App) -> bool {
+        // A drain lasts only while each check continues it
+        let since = self.draining.take();
+        let mut current = app.host.lock().await;
+        let Some(host) = current.as_ref() else {
+            return false;
+        };
+        let served = host.served.load(Ordering::Relaxed);
+        // Every user holds a clone, taken under this lock, so the slot's own reference means idle
+        let idle = Arc::strong_count(host) == 1;
+        if served < self.after || !idle && served < 2 * self.after {
+            return false;
+        }
+        if !idle {
+            let since = since.unwrap_or_else(Instant::now);
+            if since.elapsed() < self.drain {
+                self.draining = Some(since);
+                return true;
+            }
+        }
+        let host = current.take().unwrap();
+        host.retired.store(true, Ordering::Relaxed);
+        eprintln!("Restarting the shared harness after {served} runs and prompts");
+        // The lock stays held until it exits, so two processes never share its home
+        host.wire.finish(Some(HOST)).await;
+        false
+    }
+}
+
+/// A run cut short by a harness restart, which resumes once the harness is back.
+#[derive(Debug)]
+struct Interrupted;
+
+impl std::fmt::Display for Interrupted {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("The harness restarted during this run")
+    }
+}
+
+impl std::error::Error for Interrupted {}
 
 fn shared_home(app: &App) -> PathBuf {
     app.root.join("codex/home")
@@ -361,6 +427,7 @@ impl Host {
         let instructions = opt(r, "instructions");
         let native = r["native"].as_str();
         let mut carried = r["thread_instructions"].as_str().map(str::to_owned);
+        self.served.fetch_add(1, Ordering::Relaxed);
         self.call(
             "environment/add",
             json!({"environmentId":environment.id,"execServerUrl":environment.url}),
@@ -450,6 +517,7 @@ impl Host {
     }
     /// Answers one prompt on `model` in a throwaway thread without tools.
     async fn ask(&self, model: &str, prompt: &str) -> Result<String> {
+        self.served.fetch_add(1, Ordering::Relaxed);
         let start = self
             .call(
                 "thread/start",
@@ -576,6 +644,7 @@ pub async fn supervise(app: App) -> Result<()> {
     changes.listen("rally_runs").await?;
     let mut fallback = tokio::time::interval(Duration::from_secs(2));
     let parallel = var("RALLY_WORKERS", "4").parse::<usize>()?.max(1);
+    let mut recycling = Recycling::new()?;
     loop {
         tokio::select! {
             _=stop.changed()=>break,
@@ -584,7 +653,9 @@ pub async fn supervise(app: App) -> Result<()> {
             Some(result)=tasks.join_next(),if !tasks.is_empty()=>{if let Err(e)=result{eprintln!("Worker failed: {e}");}}
         }
         sqlx::query("WITH ready AS (SELECT DISTINCT ON (session) id,session FROM runs w WHERE status='waiting' AND NOT EXISTS(SELECT 1 FROM runs active WHERE active.session=w.session AND active.status IN ('queued','working','interrupted','stopping','continuing')) ORDER BY session,created,id) UPDATE runs r SET status='queued' FROM ready WHERE r.id=ready.id").execute(&app.db).await?;
-        while tasks.len() < parallel {
+        // New runs stay queued while a worn harness drains, and start in the restarted one
+        let draining = recycling.check(&app).await;
+        while !draining && tasks.len() < parallel {
             let token = secret();
             let row=sqlx::query("WITH picked AS (SELECT id,status FROM runs WHERE status IN ('queued','interrupted') ORDER BY created LIMIT 1 FOR UPDATE SKIP LOCKED) UPDATE runs r SET status='working',instructions=(SELECT a.instructions FROM agents a JOIN sessions s ON s.agent=a.id WHERE s.id=r.session),token_digest=$1,started=coalesce(started,now()),updated=now() FROM picked p WHERE r.id=p.id RETURNING r.id,p.status").bind(digest(&token)).fetch_optional(&app.db).await?;
             let Some(row) = row else { break };
@@ -594,7 +665,8 @@ pub async fn supervise(app: App) -> Result<()> {
             tasks.spawn(async move{
                 let outcome=drive(&app,&rid,&token,resume).await;
                 let _ = execute(&app.db, "UPDATE runs SET status='queued' WHERE id=$1 AND status='continuing'", &[&rid]).await;
-                if *app.shutdown.borrow(){let _=execute(&app.db,"UPDATE runs SET status='interrupted',token_digest=NULL WHERE id=$1 AND status='working'",&[&rid]).await;}
+                let interrupted=*app.shutdown.borrow()||outcome.as_ref().is_err_and(|e|e.is::<Interrupted>());
+                if interrupted{let _=execute(&app.db,"UPDATE runs SET status='interrupted',token_digest=NULL WHERE id=$1 AND status='working'",&[&rid]).await;}
                 else if let Err(e)=outcome{eprintln!("Run {rid}: {e:#}");let _=chat::finish(&app,&rid,"failed",&e.to_string()).await;}
                 forget(&app,&rid).await;
             });
@@ -669,10 +741,14 @@ async fn drive(app: &App, rid: &str, token: &str, resuming: bool) -> Result<()> 
             let host = host(app).await?;
             let environment = environments::register(app, rid, tools, root.clone(), mounts, env);
             let attached = Some((host.as_ref(), &environment));
-            tokio::select! {
+            let result = tokio::select! {
                 r=conversation(app,&r,resuming,protocol,&host.wire,attached,&root,&context)=>r.map(Some),
                 _=shutdown.changed()=>Ok(None)
-            }?
+            };
+            result.map_err(|e| match host.retired.load(Ordering::Relaxed) {
+                true => Interrupted.into(),
+                false => e,
+            })?
         }
         None => {
             let home = app.root.join("sessions").join(field(&r, "session")?);

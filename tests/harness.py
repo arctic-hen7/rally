@@ -122,6 +122,12 @@ class Socket:
 def serve():
     """Plays the shared harness, recording each native thread under its home."""
     home = pathlib.Path(os.environ["CODEX_HOME"])
+
+    def lifecycle(event):
+        with (home / "harness.log").open("a") as log:
+            log.write(event + "\n")
+
+    lifecycle("start")
     lock = threading.Lock()
     urls, threads, sockets, bound, pending, loaded = {}, {}, {}, {}, {}, set()
     ids = itertools.count(10_000)
@@ -243,6 +249,7 @@ def serve():
             reply({"id": req, "result": {}})
         elif req is not None:
             reply({"id": req, "error": {"code": -32601, "message": "Unsupported fixture method"}})
+    lifecycle("stop")
 
 
 if "app-server" in sys.argv:
