@@ -64,6 +64,9 @@ export function LiveButton({ agents, start }: { agents: Agent[]; start: (agent: 
     );
 }
 
+// The dark space the orb floats in
+const space = 'bg-[radial-gradient(ellipse_at_center,#11131c_0%,#06070a_70%)]';
+
 const statusText: Record<OrbState, string> = {
     connecting: 'Connecting…',
     listening: 'Listening',
@@ -84,7 +87,8 @@ function meter(context: AudioContext, stream: MediaStream) {
     };
 }
 
-// A full-duplex voice conversation with one agent, which replaces the composer while it lasts
+// A full-duplex voice conversation with one agent: full screen on phones, and in place of the
+// composer on wider screens
 export function LiveCall({ thread, agent, end }: { thread: string; agent: Agent; end: () => void }) {
     const [state, setState] = useState<OrbState>('connecting'),
         [muted, setMuted] = useState(false),
@@ -94,7 +98,8 @@ export function LiveCall({ thread, agent, end }: { thread: string; agent: Agent;
     const canvas = useRef<HTMLCanvasElement>(null);
     const levels = useRef<Record<'mic' | 'voice', () => number>>({ mic: () => 0, voice: () => 0 });
     const session = useRef<{ hangUp: () => Promise<void>; mic?: MediaStreamTrack }>(null);
-    const shown = muted && state !== 'ending' && state !== 'connecting' ? 'muted' : state;
+    // A failed call dims the orb, as muting does
+    const shown = error || (muted && state !== 'ending' && state !== 'connecting') ? 'muted' : state;
 
     useEffect(() => {
         let call = '',
@@ -185,8 +190,9 @@ export function LiveCall({ thread, agent, end }: { thread: string; agent: Agent;
         silenced = useRef(muted);
     silenced.current = muted;
     useEffect(() => {
-        if (!mobile || !canvas.current) return;
-        const sphere = new Orb(canvas.current, still);
+        if (!canvas.current) return;
+        // A small orb needs fewer particles to read as a shell rather than a blur
+        const sphere = new Orb(canvas.current, still, mobile ? 720 : 280);
         sphere.state = shown;
         orb.current = sphere;
         let frame = 0;
@@ -206,13 +212,15 @@ export function LiveCall({ thread, agent, end }: { thread: string; agent: Agent;
     }, [shown]);
 
     const status = error || statusText[shown];
+    // The controls keep one shape at both sizes, so the call reads the same on every screen
+    const round = `rounded-full ${mobile ? 'size-14! [&>svg]:size-6' : 'size-10! [&>svg]:size-[18px]'}`;
     const controls = (
         <>
             {!error && (
                 <IconButton
                     title={muted ? 'Unmute' : 'Mute'}
                     aria-pressed={muted}
-                    className={mobile ? 'size-14! rounded-full bg-white/8 [&>svg]:size-6' : 'rounded-full'}
+                    className={`${round} bg-white/8`}
                     onClick={() => setMuted(!muted)}
                 >
                     {muted ? <MicOff /> : <Mic />}
@@ -220,24 +228,20 @@ export function LiveCall({ thread, agent, end }: { thread: string; agent: Agent;
             )}
             <IconButton
                 title="End conversation"
-                tone={mobile ? 'quiet' : 'secondary'}
-                className={
-                    mobile
-                        ? 'size-14! rounded-full bg-danger/20 text-danger! hover:bg-danger/30 [&>svg]:size-6'
-                        : 'rounded-full'
-                }
+                className={`${round} bg-danger/20 text-danger! hover:bg-danger/30`}
                 onClick={() => (error ? end() : session.current?.hangUp())}
             >
                 <X />
             </IconButton>
         </>
     );
+    const label = `Live conversation with ${agent.name}`;
     if (mobile)
         return (
             <div
                 role="dialog"
-                aria-label={`Live conversation with ${agent.name}`}
-                className="fixed inset-0 z-40 flex flex-col items-center bg-[radial-gradient(ellipse_at_center,#11131c_0%,#06070a_70%)] text-ink"
+                aria-label={label}
+                className={`fixed inset-0 z-40 flex flex-col items-center text-ink ${space}`}
             >
                 <header className="safe-x mt-[max(env(safe-area-inset-top),1.5rem)] grid justify-items-center gap-1 pt-4 text-center">
                     <strong className="text-base font-semibold">{agent.name}</strong>
@@ -253,23 +257,29 @@ export function LiveCall({ thread, agent, end }: { thread: string; agent: Agent;
                 </div>
             </div>
         );
+    // An island in the composer's place, so it never covers the conversation above it
     return (
         <div data-composer="" className="safe-x safe-bottom pt-1 [--bottom-gap:clamp(.75rem,2vh,1.5rem)]">
             <div
                 role="group"
-                aria-label={`Live conversation with ${agent.name}`}
-                className="mx-auto flex max-w-thread items-center gap-3 rounded-3xl border border-control bg-elevated p-2 ps-4 shadow-lg shadow-black/10"
+                aria-label={label}
+                className={`mx-auto flex w-fit max-w-full items-center gap-3 rounded-full border border-white/10 py-2 ps-2 pe-2.5 text-ink shadow-panel ${space}`}
             >
-                <AudioLines
-                    className={`size-4 shrink-0 ${shown === 'muted' ? 'text-muted' : 'text-accent'}`}
-                />
-                <div className="grid min-w-0 flex-1 text-[13px] leading-tight">
-                    <strong className="truncate text-ink">{agent.name}</strong>
-                    <span role="status" className={`truncate ${error ? 'text-danger' : 'text-muted'}`}>
+                <div className="relative size-12 shrink-0">
+                    {/* The orb's glow spills past its slot and fades out before the island's edge */}
+                    <canvas
+                        ref={canvas}
+                        aria-hidden
+                        className="absolute -top-3 -left-3 size-18 [mask-image:radial-gradient(closest-side,#000_72%,transparent)]"
+                    />
+                </div>
+                <div className={`grid min-w-0 text-[13px] leading-tight ${error ? 'w-64' : 'w-40'}`}>
+                    <strong className="truncate font-semibold">{agent.name}</strong>
+                    <span role="status" className={error ? 'text-danger' : 'truncate text-muted'}>
                         {status}
                     </span>
                 </div>
-                {controls}
+                <div className="flex gap-2">{controls}</div>
             </div>
         </div>
     );

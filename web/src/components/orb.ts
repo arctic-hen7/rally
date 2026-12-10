@@ -226,7 +226,10 @@ export class Orb {
             p.x = cx + x3 * shell * swell;
             p.y = cy + y3 * shell * swell;
             p.z = z2;
-            p.size = R * (0.004 + depth * 0.0095) * (1 + this.micSmooth * 0.3);
+            // Particles keep a visible size on screen, however small the orb is drawn
+            p.size =
+                Math.max(R * (0.004 + depth * 0.0095), dpr * (0.3 + depth * 0.5)) *
+                (1 + this.micSmooth * 0.3);
             p.alpha = clamp((0.08 + depth * 0.92) * (0.5 + fresnel * 0.5), 0, 1);
             p.colour = `rgb(${rgb.map((c) => clamp(c, 0, 255) | 0).join(',')})`;
         });

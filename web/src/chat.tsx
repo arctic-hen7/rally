@@ -93,6 +93,18 @@ export function Timeline({
             anchor.current = null;
         } else if (follow.current) scroll.current.scrollTop = scroll.current.scrollHeight;
     }, [messages[0]?.id, messages.at(-1)?.id]);
+    // Stay at the end as the timeline or its rows resize, such as when a live call replaces the
+    // composer or late fonts reflow the text
+    useEffect(() => {
+        const el = scroll.current;
+        if (!el) return;
+        const resized = new ResizeObserver(() => {
+            if (follow.current) el.scrollTop = el.scrollHeight;
+        });
+        resized.observe(el);
+        if (el.firstElementChild) resized.observe(el.firstElementChild);
+        return () => resized.disconnect();
+    }, [messages.length === 0]);
     const [located, setLocated] = useState(0);
     useEffect(() => {
         if (!focusMessage) return;
