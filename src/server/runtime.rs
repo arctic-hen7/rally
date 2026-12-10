@@ -227,27 +227,32 @@ pub async fn supervise(app: App) -> Result<()> {
     .await?;
     let mut tasks = JoinSet::new();
     let mut stop = app.shutdown.clone();
-    let mut interval = tokio::time::interval(Duration::from_millis(300));
+    // Queue changes notify on commit; the slow tick only covers a lost listener connection
+    let mut changes = sqlx::postgres::PgListener::connect_with(&app.db).await?;
+    changes.listen("rally_runs").await?;
+    let mut fallback = tokio::time::interval(Duration::from_secs(2));
     let parallel = var("RALLY_WORKERS", "4").parse::<usize>()?.max(1);
     loop {
         tokio::select! {
             _=stop.changed()=>break,
-            _=interval.tick()=>{
-                sqlx::query("WITH ready AS (SELECT DISTINCT ON (session) id,session FROM runs w WHERE status='waiting' AND NOT EXISTS(SELECT 1 FROM runs active WHERE active.session=w.session AND active.status IN ('queued','working','interrupted','stopping','continuing')) ORDER BY session,created,id) UPDATE runs r SET status='queued' FROM ready WHERE r.id=ready.id").execute(&app.db).await?;
-                while tasks.len()<parallel{
-                    let token=secret();
-                    let row=sqlx::query("WITH picked AS (SELECT id,status FROM runs WHERE status IN ('queued','interrupted') ORDER BY created LIMIT 1 FOR UPDATE SKIP LOCKED) UPDATE runs r SET status='working',instructions=(SELECT a.instructions FROM agents a JOIN sessions s ON s.agent=a.id WHERE s.id=r.session),token_digest=$1,started=coalesce(started,now()),updated=now() FROM picked p WHERE r.id=p.id RETURNING r.id,p.status").bind(digest(&token)).fetch_optional(&app.db).await?;
-                    let Some(row)=row else{break};
-                    let app=app.clone();let rid:String=row.get("id");let resume=row.get::<String,_>("status")=="interrupted";
-                    tasks.spawn(async move{
-                        let outcome=drive(&app,&rid,&token,resume).await;
-                        let _ = execute(&app.db, "UPDATE runs SET status='queued' WHERE id=$1 AND status='continuing'", &[&rid]).await;
-                        if *app.shutdown.borrow(){let _=execute(&app.db,"UPDATE runs SET status='interrupted',token_digest=NULL WHERE id=$1 AND status='working'",&[&rid]).await;}
-                        else if let Err(e)=outcome{eprintln!("Run {rid}: {e:#}");let _=chat::finish(&app,&rid,"failed",&e.to_string()).await;}
-                    });
-                }
-            }
+            woken=changes.recv()=>if let Err(e)=woken{eprintln!("Run queue listener: {e}");},
+            _=fallback.tick()=>{}
             Some(result)=tasks.join_next(),if !tasks.is_empty()=>{if let Err(e)=result{eprintln!("Worker failed: {e}");}}
+        }
+        sqlx::query("WITH ready AS (SELECT DISTINCT ON (session) id,session FROM runs w WHERE status='waiting' AND NOT EXISTS(SELECT 1 FROM runs active WHERE active.session=w.session AND active.status IN ('queued','working','interrupted','stopping','continuing')) ORDER BY session,created,id) UPDATE runs r SET status='queued' FROM ready WHERE r.id=ready.id").execute(&app.db).await?;
+        while tasks.len() < parallel {
+            let token = secret();
+            let row=sqlx::query("WITH picked AS (SELECT id,status FROM runs WHERE status IN ('queued','interrupted') ORDER BY created LIMIT 1 FOR UPDATE SKIP LOCKED) UPDATE runs r SET status='working',instructions=(SELECT a.instructions FROM agents a JOIN sessions s ON s.agent=a.id WHERE s.id=r.session),token_digest=$1,started=coalesce(started,now()),updated=now() FROM picked p WHERE r.id=p.id RETURNING r.id,p.status").bind(digest(&token)).fetch_optional(&app.db).await?;
+            let Some(row) = row else { break };
+            let app = app.clone();
+            let rid: String = row.get("id");
+            let resume = row.get::<String, _>("status") == "interrupted";
+            tasks.spawn(async move{
+                let outcome=drive(&app,&rid,&token,resume).await;
+                let _ = execute(&app.db, "UPDATE runs SET status='queued' WHERE id=$1 AND status='continuing'", &[&rid]).await;
+                if *app.shutdown.borrow(){let _=execute(&app.db,"UPDATE runs SET status='interrupted',token_digest=NULL WHERE id=$1 AND status='working'",&[&rid]).await;}
+                else if let Err(e)=outcome{eprintln!("Run {rid}: {e:#}");let _=chat::finish(&app,&rid,"failed",&e.to_string()).await;}
+            });
         }
     }
     while tasks.join_next().await.is_some() {}
@@ -646,6 +651,7 @@ async fn conversation(
                     if let Some(e)=v.get("error"){bail!("ACP prompt failed: {e}");}
                     final_text=partial.clone();break;
                 }
+                let quiet=partial.is_empty();
                 match opt(&v,"method"){
                     "account/chatgptAuthTokens/refresh"=>w.refresh(&v).await?,
                     "item/agentMessage/delta"=>{partial.push_str(opt(p,"delta"));dirty=true;}
@@ -670,11 +676,12 @@ async fn conversation(
                     _ if v.get("method").is_some() && v.get("id").is_some()=>{w.send(json!({"jsonrpc":"2.0","id":v["id"],"error":{"code":-32601,"message":"Unsupported Rally client request"}})).await?;}
                     _=>{}
                 }
+                // Show the reply as soon as it starts rather than on the next tick
+                if quiet && !partial.is_empty(){publish(app,rid,mid,&partial).await?;dirty=false;}
             }
             _=tick.tick()=>{
                 if dirty{
-                    execute(&app.db,"UPDATE runs SET partial=$2,updated=now() WHERE id=$1",&[rid,&partial]).await?;
-                    let _=app.events.send(mid.into());dirty=false;
+                    publish(app,rid,mid,&partial).await?;dirty=false;
                 }
                 let state:String=sqlx::query_scalar("SELECT status FROM runs WHERE id=$1").bind(rid).fetch_one(&app.db).await?;
                 if state=="stopping"{return Ok(("stopped", String::new()));}
@@ -707,6 +714,18 @@ async fn conversation(
         final_text = partial.trim().to_owned();
     }
     Ok(("done", final_text))
+}
+
+/// Saves a run's streamed reply and tells watchers of its mission.
+async fn publish(app: &App, rid: &str, mid: &str, partial: &str) -> Result<()> {
+    execute(
+        &app.db,
+        "UPDATE runs SET partial=$2,updated=now() WHERE id=$1",
+        &[rid, partial],
+    )
+    .await?;
+    let _ = app.events.send(mid.into());
+    Ok(())
 }
 
 fn input_text(message: &sqlx::postgres::PgRow) -> String {

@@ -234,6 +234,16 @@ CREATE OR REPLACE TRIGGER repo_group_loss AFTER DELETE ON group_members
 CREATE OR REPLACE TRIGGER repo_admin_loss AFTER UPDATE OF admin,owner ON people
     FOR EACH STATEMENT EXECUTE FUNCTION suspend_repo_access();
 
+-- Wakes the run supervisor when a run is queued or changes state. Postgres delivers one
+-- notification per transaction on commit, and only rows that changed fire it.
+CREATE OR REPLACE FUNCTION wake_supervisor() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM pg_notify('rally_runs', '');
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER wake_supervisor AFTER INSERT OR UPDATE OF status ON runs
+    FOR EACH ROW EXECUTE FUNCTION wake_supervisor();
+
 CREATE TABLE IF NOT EXISTS git_routes (
     id text PRIMARY KEY, source text NOT NULL, upstream text NOT NULL,
     scope text NOT NULL CHECK(scope IN ('repository','prefix')), UNIQUE(source,scope)
