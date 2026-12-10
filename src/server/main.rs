@@ -313,6 +313,7 @@ async fn live(State(app): State<App>, headers: HeaderMap) -> ApiResult {
 }
 
 pub async fn serve(harness: Arc<harness::Installed>) -> Result<()> {
+    engine::check()?;
     let db = sqlx::postgres::PgPoolOptions::new()
         .max_connections(24)
         .connect(&std::env::var("DATABASE_URL")?)

@@ -2,8 +2,22 @@ use super::*;
 use std::path::Path;
 use tokio::process::Command;
 
+/// Whether workers run as host processes rather than containers. That isolates nothing, so only
+/// development builds, which the test fixtures use, honour it.
 pub fn local() -> bool {
+    cfg!(debug_assertions) && requested_local()
+}
+
+fn requested_local() -> bool {
     var("RALLY_ENGINE", "podman") == "local"
+}
+
+/// Refuses to start a release build that was asked to run workers without containers.
+pub fn check() -> Result<()> {
+    if requested_local() && !local() {
+        bail!("RALLY_ENGINE=local is only available in development builds");
+    }
+    Ok(())
 }
 
 pub fn engine() -> Command {
