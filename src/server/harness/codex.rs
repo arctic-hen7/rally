@@ -29,7 +29,6 @@ enum LoginAction {
 pub struct Codex {
     pub config: String,
     source: Option<PathBuf>,
-    env: Vec<(String, String)>,
     refresh: Mutex<()>,
     leases: StdMutex<HashMap<String, String>>,
     error: StdMutex<Option<String>>,
@@ -150,14 +149,9 @@ pub async fn start() -> Result<()> {
         read_auth(path)?;
         Some(path.clone())
     };
-    let env = match &harness.env_file {
-        Some(path) => dotenvy::from_path_iter(path)?.collect::<std::result::Result<Vec<_>, _>>()?,
-        None => vec![],
-    };
     serve(Arc::new(Codex {
         config,
         source,
-        env,
         refresh: Default::default(),
         leases: Default::default(),
         error: Default::default(),
@@ -253,7 +247,7 @@ impl Harness for Codex {
         write_private(&home.join("config.toml"), self.config.as_bytes())?;
         let cache = home.join("auth.json");
         let ticket = rally_teams::secret();
-        let mut env = self.env.clone();
+        let mut env = vec![];
         let mut login = None;
         if let Some(source) = &self.source {
             let mut auth = read_auth(source)?;

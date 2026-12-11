@@ -380,8 +380,7 @@ async fn run(app: &App, jid: &str, token: &str) -> Result<(&'static str, String)
         serde_json::to_vec_pretty(&r["payload"])?,
     )
     .await?;
-    let mut env = super::runtime::environment()?;
-    env.extend([
+    let mut env: Vec<(String, String)> = vec![
         ("RALLY_URL".into(), config::get().worker_url().into()),
         ("RALLY_TOKEN".into(), token.into()),
         (
@@ -392,7 +391,7 @@ async fn run(app: &App, jid: &str, token: &str) -> Result<(&'static str, String)
                 "/workspace/event.json".into()
             },
         ),
-    ]);
+    ];
     if let Some(thread) = r["origin"].as_str() {
         env.push(("RALLY_THREAD".into(), thread.into()));
     }
@@ -404,6 +403,7 @@ async fn run(app: &App, jid: &str, token: &str) -> Result<(&'static str, String)
         mounts: folder_mounts(app, &r).await?,
         env: &env,
         name: Some(&name),
+        roles: &[engine::Role::Agent],
         ..Default::default()
     };
     let mut shutdown = app.shutdown.clone();

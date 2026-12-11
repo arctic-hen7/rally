@@ -156,12 +156,12 @@ def secrets_and_access(s):
     )
     s.req("run.steer", {"run": run, "body": "CHECK_ENV"})
     until(lambda: s.req("run.show", {"run": run})["status"] == "done")
-    assert "scope=first,role,inherited" in s.req("run.show", {"run": run})["partial"]
+    assert "scope=first,role,inherited,,worker" in s.req("run.show", {"run": run})["partial"]
     run = s.req("post", {"thread": thread, "mentions": [private], "body": "CHECK_ENV"})[
         "runs"
     ][0]
     until(lambda: s.req("run.show", {"run": run})["status"] == "done")
-    assert "scope=second,role,inherited" in s.req("run.show", {"run": run})["partial"]
+    assert "scope=second,role,inherited,,worker" in s.req("run.show", {"run": run})["partial"]
     s.req("member.add", {"mission": s.mid, "principal": s.bob_id})
     assert (
         "Developers"
@@ -278,7 +278,7 @@ def provider_contract(s, binary, root):
 
     missing = command([])
     assert missing.returncode != 0 and "/etc/rally/rally.toml" in missing.stderr
-    s.config.with_name("typo.toml").write_text(s.config.read_text() + "\n[runtime]\nworker = 2\n")
+    s.configure(s.config.with_name("typo.toml"), runtime={"worker": 2})
     typo = command(["--config", str(s.config.with_name("typo.toml"))]).stderr
     assert "unknown field `worker`" in typo, typo
     assert "Missing Codex login" in command(opts).stderr

@@ -140,6 +140,7 @@ where
         mounts: environment.mounts.clone(),
         env: &environment.env,
         name: Some(&environment.name),
+        roles: &[engine::Role::Agent],
         ..Default::default()
     };
     let args: Vec<&str> = environment.launch.args.iter().map(String::as_str).collect();

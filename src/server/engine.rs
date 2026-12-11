@@ -143,16 +143,74 @@ impl Mount {
     }
 }
 
+/// The part a worker plays. Each role brings the operator's mounts and environment for it:
+/// `[runtime]` for agent work and `[harness]` for the harness. A harness that runs inside the
+/// agent's own worker plays both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    /// Agent runs, routines and Git operations in their workspaces.
+    Agent,
+    /// The harness process, which holds the model credentials.
+    Harness,
+}
+
+/// The operator's mounts and environment for a worker's roles, as configured when it starts.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Provision {
+    /// Podman bind specifications, with sources as the engine sees them.
+    pub mounts: Vec<String>,
+    /// Later entries take precedence, so harness settings override agent ones.
+    pub env: Vec<(String, String)>,
+}
+impl Provision {
+    pub fn of(roles: &[Role]) -> Result<Self> {
+        Self::resolve(&config::get(), roles)
+    }
+    /// Collects each role's settings from `settings`, reading its env file now.
+    fn resolve(settings: &config::Config, roles: &[Role]) -> Result<Self> {
+        let mut provision = Self::default();
+        for role in roles {
+            let (mounts, env, env_file) = match role {
+                Role::Agent => {
+                    let r = &settings.runtime;
+                    (&r.mounts, &r.env, &r.env_file)
+                }
+                Role::Harness => {
+                    let h = &settings.harness;
+                    (&h.mounts, &h.env, &h.env_file)
+                }
+            };
+            for mount in mounts {
+                if !provision.mounts.contains(mount) {
+                    provision.mounts.push(mount.clone());
+                }
+            }
+            provision.env.extend(env.clone());
+            if let Some(path) = env_file {
+                for entry in dotenvy::from_path_iter(path)
+                    .with_context(|| format!("Read environment file {}", path.display()))?
+                {
+                    provision.env.push(entry?);
+                }
+            }
+        }
+        Ok(provision)
+    }
+}
+
 /// Where a worker process runs and what it can see.
 #[derive(Clone, Default)]
 pub struct Worker<'a> {
-    /// Mounted read-write at `/workspace`, with the Rally CLI and operator mounts alongside.
+    /// Mounted read-write at `/workspace`, with the Rally CLI alongside.
     pub workspace: Option<&'a Path>,
     /// The harness's home, mounted at `/session`.
     pub home: Option<&'a Path>,
     pub mounts: Vec<Mount>,
+    /// Environment for this process, overriding the operator's.
     pub env: &'a [(String, String)],
     pub name: Option<&'a str>,
+    /// What the worker does, which decides the operator's mounts and environment it receives.
+    pub roles: &'a [Role],
 }
 
 /// The path a worker sees for `path`, which the engine mounts at `mount`.
@@ -161,9 +219,11 @@ pub fn inside(path: &Path, mount: &str) -> PathBuf {
 }
 
 pub fn command(app: &App, worker: &Worker, program: &str, args: &[&str]) -> Result<Command> {
+    let provision = Provision::of(worker.roles)?;
+    let env = provision.env.iter().chain(worker.env);
     if local() {
         let mut c = Command::new(program);
-        c.args(args).envs(worker.env.iter().cloned());
+        c.args(args).envs(env.cloned());
         if let Some(workspace) = worker.workspace {
             c.current_dir(workspace);
             // Processes share the host's filesystem, so mounts into the workspace become links
@@ -218,9 +278,6 @@ pub fn command(app: &App, worker: &Worker, program: &str, args: &[&str]) -> Resu
                 host_root.join("tools/rally").display()
             ),
         ]);
-        for mount in &settings.runtime.mounts {
-            c.args(["--volume", mount]);
-        }
     }
     if let Some(name) = worker.name {
         c.args(["--name", name]);
@@ -238,10 +295,13 @@ pub fn command(app: &App, worker: &Worker, program: &str, args: &[&str]) -> Resu
             ),
         ]);
     }
+    for mount in &provision.mounts {
+        c.args(["--volume", mount]);
+    }
     for mount in &worker.mounts {
         c.args(["--volume", &mount.volume(&host_path)?]);
     }
-    for (key, value) in worker.env {
+    for (key, value) in env {
         c.env(key, value).args(["--env", key]);
     }
     c.arg(runtime_image()).arg(program).args(args);
@@ -286,6 +346,66 @@ pub async fn finish(mut child: tokio::process::Child, name: Option<&str>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_role_receives_its_own_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("provider.env"),
+            "PROVIDER_TOKEN=secret\nSHARED=harness\n",
+        )
+        .unwrap();
+        let settings = config::Config::parse(
+            r#"
+            [runtime]
+            mounts = ["/srv/tools:/opt/tools:ro", "/srv/ca:/etc/ca:ro"]
+            env = { SHARED = "agent", ONLY_AGENT = "1" }
+            [harness]
+            mounts = ["/srv/provider:/usr/local/bin/provider:ro", "/srv/ca:/etc/ca:ro"]
+            env_file = "provider.env"
+            "#,
+            dir.path(),
+        )
+        .unwrap();
+        let resolve = |roles| Provision::resolve(&settings, roles).unwrap();
+        let pair = |k: &str, v: &str| (k.to_owned(), v.to_owned());
+        let agent = resolve(&[Role::Agent]);
+        assert_eq!(
+            agent.mounts,
+            ["/srv/tools:/opt/tools:ro", "/srv/ca:/etc/ca:ro"]
+        );
+        assert_eq!(
+            agent.env,
+            [pair("ONLY_AGENT", "1"), pair("SHARED", "agent")]
+        );
+        let harness = resolve(&[Role::Harness]);
+        assert_eq!(
+            harness.mounts,
+            [
+                "/srv/provider:/usr/local/bin/provider:ro",
+                "/srv/ca:/etc/ca:ro"
+            ]
+        );
+        assert_eq!(
+            harness.env,
+            [pair("PROVIDER_TOKEN", "secret"), pair("SHARED", "harness")]
+        );
+        // A harness inside the agent's worker gets both, with its own values last
+        let both = resolve(&[Role::Agent, Role::Harness]);
+        assert_eq!(
+            both.mounts,
+            [
+                "/srv/tools:/opt/tools:ro",
+                "/srv/ca:/etc/ca:ro",
+                "/srv/provider:/usr/local/bin/provider:ro"
+            ]
+        );
+        assert_eq!(both.env.last(), Some(&pair("SHARED", "harness")));
+        assert_eq!(resolve(&[]), Provision::default());
+        std::fs::remove_file(dir.path().join("provider.env")).unwrap();
+        assert!(Provision::resolve(&settings, &[Role::Harness]).is_err());
+        assert!(Provision::resolve(&settings, &[Role::Agent]).is_ok());
+    }
 
     fn folder(root: &Path, path: &str, writable: bool) -> Mount {
         Mount {

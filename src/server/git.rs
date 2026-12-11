@@ -34,6 +34,7 @@ async fn command(app: &App, root: &Path, repo: Option<&str>, args: &[&str]) -> R
     let worker = engine::Worker {
         workspace: Some(root),
         env: &env,
+        roles: &[engine::Role::Agent],
         ..Default::default()
     };
     engine::output(engine::command(app, &worker, "git", &cmd)?).await

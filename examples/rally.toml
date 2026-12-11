@@ -37,12 +37,14 @@ network = "rally_default"
 build = "/opt/rally/runtime"
 # Maximum simultaneous agent runs.
 workers = 4
-# Podman bind mounts for every agent and routine worker, with sources as the engine sees
-# them. Everyone who can run agents or author routines can use these.
+# Agent work (hosted runs, routines and Rally's Git operations in their workspaces) receives
+# these three settings, and the harness receives the same three under [harness]. Everyone who
+# can run agents or author routines can use what agent work receives.
+# Podman bind mounts, with sources as the engine sees them.
 mounts = []
-# Environment for every worker. Put secrets in env_file instead.
+# Environment variables. Put secrets in env_file instead.
 env = {}
-# Worker environment holding secrets, in dotenv format.
+# Environment holding secrets, in dotenv format.
 # env_file = "worker.env"
 
 [harness]
@@ -55,7 +57,12 @@ adapter = "codex"
 auth = "managed"
 # A managed login's credential file, instead of the one `rally-server login` saves (restart).
 # credentials = "/run/secrets/codex-auth.json"
-# Provider environment holding secrets, in dotenv format (restart).
+# The harness's mounts and environment, like [runtime]'s, such as a provider's credential
+# helper and secrets. A harness in its own container keeps these from agents. One that runs
+# inside each run's worker, as ACP adapters do, receives both sections, with these taking
+# precedence. Saved changes restart the shared harness once idle, or after `drain`.
+mounts = []
+env = {}
 # env_file = "provider.env"
 # Runs and prompts the shared Codex process serves before it restarts once idle. After twice
 # that, new runs wait up to `drain` seconds for in-flight ones, then it restarts anyway and the

@@ -70,10 +70,10 @@ pub struct Runtime {
     pub build: PathBuf,
     /// Maximum simultaneous agent runs.
     pub workers: usize,
-    /// Podman bind specifications for every worker, with sources as the engine sees them.
+    /// Podman bind specifications for agent work, with sources as the engine sees them.
     pub mounts: Vec<String>,
     pub env: BTreeMap<String, String>,
-    /// Worker environment holding secrets, in dotenv format.
+    /// Agent work's environment holding secrets, in dotenv format.
     pub env_file: Option<PathBuf>,
 }
 
@@ -104,7 +104,10 @@ pub struct Harness {
     pub auth: Auth,
     /// A managed login's credential file. Defaults to the one `rally-server login` saves.
     pub credentials: Option<PathBuf>,
-    /// Provider environment holding secrets, in dotenv format.
+    /// Podman bind specifications for the harness, with sources as the engine sees them.
+    pub mounts: Vec<String>,
+    pub env: BTreeMap<String, String>,
+    /// The harness's environment holding secrets, such as the provider's, in dotenv format.
     pub env_file: Option<PathBuf>,
     pub program: String,
     pub acp_program: String,
@@ -210,6 +213,8 @@ impl Default for Harness {
             adapter: Adapter::Codex,
             auth: Auth::Managed,
             credentials: None,
+            mounts: vec![],
+            env: BTreeMap::new(),
             env_file: None,
             program: "codex".into(),
             acp_program: "codex-acp".into(),
@@ -336,7 +341,6 @@ impl Config {
             harness.adapter,
             harness.auth,
             harness.credentials,
-            harness.env_file,
             harness.program,
             harness.acp_program,
             git
@@ -521,7 +525,8 @@ mod tests {
         let dir = Path::new("/etc/rally");
         let running = Config::parse("url = 'https://a.test'\n[runtime]\nworkers = 2", dir).unwrap();
         let mut next = Config::parse(
-            "url = 'https://b.test'\n[engine]\nnetwork = 'other'\n[runtime]\nworkers = 6",
+            "url = 'https://b.test'\n[engine]\nnetwork = 'other'\n[runtime]\nworkers = 6\n\
+             [harness]\nmounts = ['/a:/b:ro']\nenv_file = 'provider.env'",
             dir,
         )
         .unwrap();
@@ -529,5 +534,6 @@ mod tests {
         assert_eq!(next.url, "https://a.test");
         assert_eq!(next.engine.network, "rally_default");
         assert_eq!(next.runtime.workers, 6);
+        assert_eq!(next.harness.mounts, ["/a:/b:ro"]);
     }
 }

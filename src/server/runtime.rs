@@ -268,6 +268,8 @@ pub(super) struct Host {
     served: AtomicUsize,
     /// Set when Rally restarts the harness, so the runs it cuts short resume.
     retired: AtomicBool,
+    /// The harness settings it started with. Once they change, Rally restarts it like a worn one.
+    provision: engine::Provision,
 }
 
 /// A run's native thread, ready for its turn.
@@ -281,6 +283,10 @@ struct Opened {
 }
 
 const HOST: &str = "rally-harness";
+/// The shared harness works apart from every run's agent work.
+const HOST_ROLES: &[engine::Role] = &[engine::Role::Harness];
+/// A harness without a separate environment runs inside the run's own worker.
+const INSIDE_ROLES: &[engine::Role] = &[engine::Role::Agent, engine::Role::Harness];
 
 /// The shared harness, started on first use and again whenever it has exited.
 pub(super) async fn host(app: &App) -> Result<Arc<Host>> {
@@ -302,10 +308,12 @@ pub(super) async fn host(app: &App) -> Result<Arc<Host>> {
         "HOME".to_owned(),
         engine::inside(&home, "/session").display().to_string(),
     )];
+    let provision = engine::Provision::of(HOST_ROLES)?;
     let worker = engine::Worker {
         home: Some(&home),
         env: &env,
         name: Some(HOST),
+        roles: HOST_ROLES,
         ..Default::default()
     };
     let wire = Wire::start(app, &worker, app.harness.session())?;
@@ -317,6 +325,7 @@ pub(super) async fn host(app: &App) -> Result<Arc<Host>> {
         threads: Default::default(),
         served: Default::default(),
         retired: Default::default(),
+        provision,
     });
     *current = Some(host.clone());
     Ok(host)
@@ -347,7 +356,9 @@ impl Recycling {
         let served = host.served.load(Ordering::Relaxed);
         // Every user holds a clone, taken under this lock, so the slot's own reference means idle
         let idle = Arc::strong_count(host) == 1;
-        if served < after || !idle && served < 2 * after {
+        // Changed settings apply before new runs start, so they wait as for an overdue restart
+        let changed = engine::Provision::of(HOST_ROLES).is_ok_and(|p| p != host.provision);
+        if !changed && (served < after || !idle && served < 2 * after) {
             return false;
         }
         if !idle {
@@ -359,7 +370,11 @@ impl Recycling {
         }
         let host = current.take().unwrap();
         host.retired.store(true, Ordering::Relaxed);
-        eprintln!("Restarting the shared harness after {served} runs and prompts");
+        if changed {
+            eprintln!("Restarting the shared harness to apply its changed settings");
+        } else {
+            eprintln!("Restarting the shared harness after {served} runs and prompts");
+        }
         // The lock stays held until it exits, so two processes never share its home
         host.wire.finish(Some(HOST)).await;
         false
@@ -582,14 +597,14 @@ pub async fn small_model(
     let home = tempfile::TempDir::new_in(&app.root)?;
     let launch = app.harness.prompt(&model, prompt);
     let lease = app.harness.prepare(app, home.path(), launch.protocol)?;
-    let mut env = environment()?;
-    env.extend(variables);
+    let mut env = variables;
     env.extend(lease.env.clone());
     let args: Vec<&str> = launch.args.iter().map(String::as_str).collect();
     let worker = engine::Worker {
         workspace: Some(root),
         home: Some(home.path()),
         env: &env,
+        roles: INSIDE_ROLES,
         ..Default::default()
     };
     engine::output(engine::command(app, &worker, &launch.program, &args)?).await
@@ -612,20 +627,6 @@ pub async fn catalogue(app: App) -> Result<()> {
             _ = shutdown.changed() => return Ok(()),
         }
     }
-}
-
-/// The operator's environment for every worker.
-pub fn environment() -> Result<Vec<(String, String)>> {
-    let runtime = &config::get().runtime;
-    let mut env: Vec<_> = runtime.env.clone().into_iter().collect();
-    if let Some(path) = &runtime.env_file {
-        for entry in dotenvy::from_path_iter(path)
-            .with_context(|| format!("Read worker environment {}", path.display()))?
-        {
-            env.push(entry?);
-        }
-    }
-    Ok(env)
 }
 
 pub async fn supervise(app: App) -> Result<()> {
@@ -720,8 +721,7 @@ async fn drive(app: &App, rid: &str, token: &str, resuming: bool) -> Result<()> 
         rally_teams::materialize_skills(&staged, &bundle)?;
         tokio::fs::rename(staged, &skills).await?;
     }
-    let mut env = environment()?;
-    env.extend(super::secrets::environment(app, mid, Some(field(&r, "agent")?)).await?);
+    let mut env = super::secrets::environment(app, mid, Some(field(&r, "agent")?)).await?;
     let git = connections::Lease::new(
         app,
         connections::Scope::Run {
@@ -770,6 +770,7 @@ async fn drive(app: &App, rid: &str, token: &str, resuming: bool) -> Result<()> 
                 mounts,
                 env: &env,
                 name: Some(&name),
+                roles: INSIDE_ROLES,
             };
             let w = Wire::start(app, &worker, launch)?;
             let result = tokio::select! {

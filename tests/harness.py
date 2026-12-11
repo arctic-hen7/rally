@@ -253,6 +253,9 @@ def serve():
 
 
 if "app-server" in sys.argv:
+    # The shared harness receives the operator's harness settings and none of agent work's
+    assert os.environ.get("HARNESS_SAMPLE") == "harness", "Missing harness environment"
+    assert "WORKER_SAMPLE" not in os.environ, "The harness received agent environment"
     serve()
     sys.exit(0)
 
@@ -365,7 +368,7 @@ for line in sys.stdin:
                 "scope="
                 + ",".join(
                     os.environ.get(k, "")
-                    for k in ["MISSION_SAMPLE", "ONLY_ROLE", "CALENDAR_TOKEN"]
+                    for k in ["MISSION_SAMPLE", "ONLY_ROLE", "CALENDAR_TOKEN", "HARNESS_SAMPLE", "WORKER_SAMPLE"]
                 )
             )
         elif "HOLD" in text.rsplit("### Addressed by", 1)[-1]:
@@ -399,7 +402,7 @@ for line in sys.stdin:
                 "scope="
                 + ",".join(
                     os.environ.get(k, "")
-                    for k in ["MISSION_SAMPLE", "ONLY_ROLE", "CALENDAR_TOKEN"]
+                    for k in ["MISSION_SAMPLE", "ONLY_ROLE", "CALENDAR_TOKEN", "HARNESS_SAMPLE", "WORKER_SAMPLE"]
                 )
             )
         if "REFRESH_AUTH" in text:

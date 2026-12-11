@@ -58,7 +58,7 @@ pub struct Launch {
 
 /// Credentials prepared for one harness process, released when dropped.
 pub struct Lease {
-    /// Environment the harness process needs.
+    /// Environment the harness process needs for these credentials.
     pub env: Vec<(String, String)>,
     /// Login parameters sent over the protocol, when credentials travel that way.
     pub login: Option<Value>,

@@ -76,10 +76,13 @@ class Suite:
             "listen": self.url.split("//")[1],
             "data": str(root / "data"),
             "engine": {"kind": "local"},
+            # Each role receives only its own operator settings
+            "runtime": {"env": {"WORKER_SAMPLE": "worker"}},
             "harness": {
                 "config": str(ROOT / "tests/provider.toml"),
                 "auth": "provider",
                 "program": str(ROOT / "tests/harness.py"),
+                "env": {"HARNESS_SAMPLE": "harness"},
             },
             "git": {"ca_file": str(self.forge.ca)},
             # The client ID comes from the environment, which the server prefers to the file
@@ -111,7 +114,7 @@ class Suite:
         wait(lambda: self.req("device.key")["key"] == "BFixtureKey", "Push settings did not reload")
         assert status()["restart"] == ["url"]
         assert self.req("/auth/status")["oidc"]
-        self.config.write_text(self.config.read_text() + "\n[runtime]\nworker = 2\n")
+        self.configure(runtime={"worker": 2})
         wait(lambda: "unknown field `worker`" in (status()["error"] or ""), "Invalid edit not reported")
         assert self.req("device.key")["key"] == "BFixtureKey"
         bob_status = self.req("server.status", token=self.bob, denied=True)
