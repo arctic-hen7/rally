@@ -289,7 +289,11 @@ pub(super) async fn host(app: &App) -> Result<Arc<Host>> {
         return Ok(host.clone());
     }
     if let Some(old) = current.take() {
-        old.wire.finish(Some(HOST)).await;
+        let tail = old.wire.finish(Some(HOST)).await;
+        eprintln!(
+            "{:#}",
+            explained(anyhow::anyhow!("The shared harness exited"), tail)
+        );
     }
     let home = shared_home(app);
     tokio::fs::create_dir_all(&home).await?;
@@ -305,7 +309,9 @@ pub(super) async fn host(app: &App) -> Result<Arc<Host>> {
         ..Default::default()
     };
     let wire = Wire::start(app, &worker, app.harness.session())?;
-    wire.initialize().await?;
+    if let Err(e) = wire.initialize().await {
+        return Err(explained(e, wire.finish(Some(HOST)).await));
+    }
     let host = Arc::new(Host {
         wire,
         threads: Default::default(),
@@ -771,19 +777,22 @@ async fn drive(app: &App, rid: &str, token: &str, resuming: bool) -> Result<()> 
                 _=shutdown.changed()=>Ok(None)
             };
             let tail = w.finish(Some(&name)).await;
-            result.map_err(|e| {
-                if tail.is_empty() {
-                    e
-                } else {
-                    anyhow::anyhow!("{e:#} ({tail})")
-                }
-            })?
+            result.map_err(|e| explained(e, tail))?
         }
     };
     if let Some((status, body)) = finished {
         chat::finish(app, rid, status, &body).await?;
     }
     Ok(())
+}
+
+/// Adds the last line a stopped harness wrote to stderr to `error`.
+fn explained(error: anyhow::Error, tail: String) -> anyhow::Error {
+    if tail.is_empty() {
+        error
+    } else {
+        anyhow::anyhow!("{error:#} ({tail})")
+    }
 }
 
 /// Removes a finished run's context, which only that run's environment mounts.
