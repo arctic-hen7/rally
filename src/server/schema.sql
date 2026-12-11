@@ -206,9 +206,7 @@ CREATE TABLE IF NOT EXISTS git_connections (
     id text PRIMARY KEY, owner_id text NOT NULL REFERENCES people, name text NOT NULL,
     origin text NOT NULL, username text NOT NULL, ciphertext bytea NOT NULL, UNIQUE(owner_id,name)
 );
-ALTER TABLE repos ADD COLUMN IF NOT EXISTS contributor text REFERENCES people,
-    ADD COLUMN IF NOT EXISTS connection text REFERENCES git_connections,
-    ADD COLUMN IF NOT EXISTS needs_transfer boolean NOT NULL DEFAULT true;
+ALTER TABLE repos ADD COLUMN IF NOT EXISTS connection text REFERENCES git_connections;
 ALTER TABLE skills ADD COLUMN IF NOT EXISTS git_owner text REFERENCES people,
     ADD COLUMN IF NOT EXISTS connection text REFERENCES git_connections,
     ADD COLUMN IF NOT EXISTS git_paused boolean NOT NULL DEFAULT false,
@@ -217,22 +215,94 @@ ALTER TABLE repos ALTER COLUMN branch DROP NOT NULL;
 ALTER TABLE repos ADD COLUMN IF NOT EXISTS read_only boolean GENERATED ALWAYS AS (branch IS NULL) STORED;
 ALTER TABLE repos ADD COLUMN IF NOT EXISTS upstream text;
 ALTER TABLE skills ADD COLUMN IF NOT EXISTS upstream text;
-CREATE OR REPLACE VIEW repo_details AS
-    SELECT r.mission,r.name,r.remote,r.branch,r.recovery,r.status,r.contributor,r.connection,r.needs_transfer,
-        p.name AS contributor_name,r.read_only,coalesce(r.upstream,r.remote) AS upstream FROM repos r LEFT JOIN people p ON p.id=r.contributor;
 
-CREATE OR REPLACE FUNCTION suspend_repo_access() RETURNS trigger LANGUAGE plpgsql AS $$
+-- Host directories the operator configures. Paths live only in the configuration file.
+CREATE TABLE IF NOT EXISTS folders (
+    id text PRIMARY KEY, name text UNIQUE NOT NULL, owner text REFERENCES people, owner_email text NOT NULL,
+    private boolean NOT NULL DEFAULT true, writable boolean NOT NULL DEFAULT false,
+    configured boolean NOT NULL DEFAULT true, error text
+);
+CREATE TABLE IF NOT EXISTS folder_members (
+    folder text REFERENCES folders, principal text NOT NULL, PRIMARY KEY(folder,principal)
+);
+-- Like mission access: a private folder is its owner's alone, and a shared one also reaches
+-- invited people and groups, admins and the organisation owner
+CREATE OR REPLACE FUNCTION can_use_folder(uid text, fid text) RETURNS boolean LANGUAGE sql STABLE AS $$
+    SELECT EXISTS(SELECT 1 FROM folders f WHERE f.id=fid AND f.owner IS NOT NULL AND (f.owner=uid OR (NOT f.private AND (
+        EXISTS(SELECT 1 FROM people p WHERE p.id=uid AND (p.owner OR p.admin))
+        OR EXISTS(SELECT 1 FROM folder_members m WHERE m.folder=fid AND (m.principal=uid OR m.principal IN
+            (SELECT group_id FROM group_members WHERE person=uid)))))))
+$$;
+-- A configured folder belongs to the account its owner email first matches
+CREATE OR REPLACE FUNCTION claim_folders() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    UPDATE repos SET needs_transfer=true,connection=NULL
-    WHERE NOT needs_transfer AND contributor IS NOT NULL AND NOT can_read(contributor,mission);
+    UPDATE folders SET owner=NEW.id WHERE owner IS NULL AND lower(owner_email)=lower(NEW.email);
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER claim_folders AFTER INSERT OR UPDATE OF email ON people
+    FOR EACH ROW WHEN (NEW.email IS NOT NULL) EXECUTE FUNCTION claim_folders();
+
+-- Everything in a mission's workspace directory, contributed by someone whose access it uses
+CREATE TABLE IF NOT EXISTS workspace_entries (
+    mission text REFERENCES missions, name text NOT NULL, kind text NOT NULL CHECK(kind IN ('repo','folder')),
+    contributor text REFERENCES people, needs_transfer boolean NOT NULL DEFAULT true, PRIMARY KEY(mission,name)
+);
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='repos' AND column_name='contributor') THEN
+        DROP VIEW IF EXISTS repo_details;
+        INSERT INTO workspace_entries SELECT mission,name,'repo',contributor,needs_transfer FROM repos ON CONFLICT DO NOTHING;
+        ALTER TABLE repos DROP COLUMN contributor, DROP COLUMN needs_transfer;
+    END IF;
+    INSERT INTO workspace_entries(mission,name,kind) SELECT mission,name,'repo' FROM repos ON CONFLICT DO NOTHING;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='repo_entry') THEN
+        ALTER TABLE repos ADD CONSTRAINT repo_entry FOREIGN KEY(mission,name) REFERENCES workspace_entries ON DELETE CASCADE;
+    END IF;
+END $$;
+CREATE TABLE IF NOT EXISTS mission_folders (
+    mission text, name text, folder text NOT NULL REFERENCES folders, path text NOT NULL DEFAULT '',
+    writable boolean NOT NULL DEFAULT false, PRIMARY KEY(mission,name),
+    FOREIGN KEY(mission,name) REFERENCES workspace_entries ON DELETE CASCADE
+);
+CREATE OR REPLACE VIEW repo_details AS
+    SELECT r.mission,r.name,r.remote,r.branch,r.recovery,r.status,e.contributor,r.connection,e.needs_transfer,
+        p.name AS contributor_name,r.read_only,coalesce(r.upstream,r.remote) AS upstream
+    FROM repos r JOIN workspace_entries e USING(mission,name) LEFT JOIN people p ON p.id=e.contributor;
+CREATE OR REPLACE VIEW folder_details AS
+    SELECT m.mission,m.name,m.folder,f.name AS folder_name,m.path,m.writable AND f.writable AS writable,
+        m.writable AS requested_writable,e.contributor,p.name AS contributor_name,e.needs_transfer,f.configured,f.error
+    FROM mission_folders m JOIN workspace_entries e USING(mission,name) JOIN folders f ON f.id=m.folder
+    LEFT JOIN people p ON p.id=e.contributor;
+-- How a workspace entry appears in membership previews
+CREATE OR REPLACE VIEW entry_labels AS
+    SELECT e.mission,e.name,e.contributor,e.needs_transfer,
+        e.mission||' / '||CASE WHEN r.read_only THEN r.remote ELSE e.name END AS label
+    FROM workspace_entries e LEFT JOIN repos r USING(mission,name);
+
+-- An entry stops working once its contributor can no longer read the mission or use its folder
+CREATE OR REPLACE FUNCTION suspend_workspace_access() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    WITH lost AS (
+        UPDATE workspace_entries e SET needs_transfer=true
+        WHERE NOT needs_transfer AND contributor IS NOT NULL AND (NOT can_read(contributor,mission)
+            OR EXISTS(SELECT 1 FROM mission_folders f WHERE f.mission=e.mission AND f.name=e.name
+                AND NOT can_use_folder(e.contributor,f.folder)))
+        RETURNING mission,name
+    )
+    UPDATE repos r SET connection=NULL FROM lost WHERE r.mission=lost.mission AND r.name=lost.name;
     RETURN NULL;
 END $$;
 CREATE OR REPLACE TRIGGER repo_member_loss AFTER DELETE ON members
-    FOR EACH STATEMENT EXECUTE FUNCTION suspend_repo_access();
+    FOR EACH STATEMENT EXECUTE FUNCTION suspend_workspace_access();
 CREATE OR REPLACE TRIGGER repo_group_loss AFTER DELETE ON group_members
-    FOR EACH STATEMENT EXECUTE FUNCTION suspend_repo_access();
+    FOR EACH STATEMENT EXECUTE FUNCTION suspend_workspace_access();
 CREATE OR REPLACE TRIGGER repo_admin_loss AFTER UPDATE OF admin,owner ON people
-    FOR EACH STATEMENT EXECUTE FUNCTION suspend_repo_access();
+    FOR EACH STATEMENT EXECUTE FUNCTION suspend_workspace_access();
+CREATE OR REPLACE TRIGGER folder_member_loss AFTER DELETE ON folder_members
+    FOR EACH STATEMENT EXECUTE FUNCTION suspend_workspace_access();
+CREATE OR REPLACE TRIGGER folder_access_loss AFTER UPDATE OF owner,private ON folders
+    FOR EACH STATEMENT EXECUTE FUNCTION suspend_workspace_access();
+DROP FUNCTION IF EXISTS suspend_repo_access();
 
 -- Wakes the run supervisor when a run is queued or changes state. Postgres delivers one
 -- notification per transaction on commit, and only rows that changed fire it.
@@ -298,6 +368,7 @@ ALTER TABLE jobs ADD COLUMN IF NOT EXISTS origin text REFERENCES threads, ADD CO
 ALTER TABLE tokens ADD COLUMN IF NOT EXISTS policy jsonb;
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS ceiling jsonb;
 ALTER TABLE routines ADD COLUMN IF NOT EXISTS policy jsonb;
+ALTER TABLE routines ADD COLUMN IF NOT EXISTS folders jsonb NOT NULL DEFAULT '[]';
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS policy jsonb;
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS fork_through bigint NOT NULL DEFAULT 0;
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS fork_path text;

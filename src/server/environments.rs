@@ -22,7 +22,7 @@ pub type Registry = Arc<StdMutex<HashMap<String, Arc<Environment>>>>;
 pub struct Environment {
     pub launch: Launch,
     pub workspace: PathBuf,
-    pub mounts: Vec<(PathBuf, &'static str)>,
+    pub mounts: Vec<engine::Mount>,
     pub env: Vec<(String, String)>,
     pub name: String,
     /// Bumped for each connection so an older one hands over, and maxed when the run ends.
@@ -51,7 +51,7 @@ pub fn register(
     run: &str,
     launch: Launch,
     workspace: PathBuf,
-    mounts: Vec<(PathBuf, &'static str)>,
+    mounts: Vec<engine::Mount>,
     env: Vec<(String, String)>,
 ) -> Registration {
     let capability = rally_teams::secret();

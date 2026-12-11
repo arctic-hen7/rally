@@ -427,22 +427,34 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
                             bail!("This repository is already attached");
                         }
                         if row.get::<bool, _>("read_only") {
-                            sqlx::query("DELETE FROM repos WHERE mission=$1 AND name=$2")
-                                .bind(&mid)
-                                .bind(row.get::<String, _>("name"))
-                                .execute(&mut *tx)
-                                .await?;
+                            sqlx::query(
+                                "DELETE FROM workspace_entries WHERE mission=$1 AND name=$2",
+                            )
+                            .bind(&mid)
+                            .bind(row.get::<String, _>("name"))
+                            .execute(&mut *tx)
+                            .await?;
                         }
                     }
                 }
-                sqlx::query("INSERT INTO repos(mission,name,remote,branch,contributor,connection,upstream,needs_transfer) VALUES($1,$2,$3,$4,$5,$6,$7,false)").bind(&mid).bind(name).bind(remote).bind(branch).bind(&a.uid).bind(cid).bind(&upstream).execute(&mut *tx).await?;
+                workspace::claim(&mut tx, &mid, name, "repo", Some(&a.uid)).await?;
+                sqlx::query("INSERT INTO repos(mission,name,remote,branch,connection,upstream) VALUES($1,$2,$3,$4,$5,$6)").bind(&mid).bind(name).bind(remote).bind(branch).bind(cid).bind(&upstream).execute(&mut *tx).await?;
                 sqlx::query("DELETE FROM git_requests WHERE mission=$1 AND identity=$2")
                     .bind(&mid)
                     .bind(key)
                     .execute(&mut *tx)
                     .await?;
             } else {
-                sqlx::query("UPDATE repos SET contributor=$3,connection=$4,upstream=$5,needs_transfer=false WHERE mission=$1 AND name=$2").bind(&mid).bind(name).bind(&a.uid).bind(cid).bind(&upstream).execute(&mut *tx).await?;
+                workspace::take_over(&mut tx, &mid, name, &a.uid).await?;
+                sqlx::query(
+                    "UPDATE repos SET connection=$3,upstream=$4 WHERE mission=$1 AND name=$2",
+                )
+                .bind(&mid)
+                .bind(name)
+                .bind(cid)
+                .bind(&upstream)
+                .execute(&mut *tx)
+                .await?;
             }
             tx.commit().await?;
             let _ = app.events.send(mid.clone());
@@ -450,21 +462,10 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
                 return Ok(json!({"name":name,"read_only":true}));
             }
         }
-        "repo.withdraw" => {
-            let changed=sqlx::query("UPDATE repos SET needs_transfer=true,connection=NULL WHERE mission=$1 AND name=$2 AND contributor=$3")
-                .bind(&mid).bind(field(d,"name")?).bind(&a.uid).execute(&app.db).await?;
-            if changed.rows_affected() != 1 {
-                bail!("Access denied");
-            }
-        }
+        "repo.withdraw" => workspace::withdraw(app, a, &mid, field(d, "name")?).await?,
         "repo.remove" => {
             let _guard = app.git_lock.lock().await;
-            execute(
-                &app.db,
-                "DELETE FROM repos WHERE mission=$1 AND name=$2",
-                &[&mid, field(d, "name")?],
-            )
-            .await?;
+            workspace::remove(app, &mid, field(d, "name")?, "repo").await?;
         }
         "repo.wip" | "repo.return" => {
             let _guard = app.git_lock.lock().await;

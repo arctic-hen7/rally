@@ -44,6 +44,33 @@ async fn validate_repos(db: &mut sqlx::PgConnection, owner: &str, repos: &Value)
     Ok(json!(validated))
 }
 
+/// Checks a routine's folders against its owner's access, beside its repository checkouts.
+async fn validate_folders(
+    db: &mut sqlx::PgConnection,
+    owner: &str,
+    folders: &Value,
+    repos: &Value,
+) -> Result<Value> {
+    let mut names: std::collections::HashSet<String> = repos
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|r| opt(r, "name").to_owned())
+        .collect();
+    let mut validated = Vec::new();
+    for f in folders
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("Folders must be an array"))?
+    {
+        let chosen = super::folders::choose(&mut *db, owner, f).await?;
+        if !names.insert(field(&chosen, "name")?.to_owned()) {
+            bail!("Checkout and folder names must be unique");
+        }
+        validated.push(chosen);
+    }
+    Ok(json!(validated))
+}
+
 pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
     if a.routine.is_some() && matches!(op, "routine.create" | "routine.update") {
         bail!("Manage routine workspaces with a user or service account");
@@ -82,6 +109,8 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
     if op == "routine.create" {
         let repos = d.get("repos").cloned().unwrap_or(json!([]));
         let repos = validate_repos(&mut tx, &a.uid, &repos).await?;
+        let folders = d.get("folders").cloned().unwrap_or(json!([]));
+        let folders = validate_folders(&mut tx, &a.uid, &folders, &repos).await?;
         let destination = d["thread"].as_str().or(a
             .scope
             .as_ref()
@@ -95,7 +124,7 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
             policy::require(app, a, "routine.create", tid).await?;
         }
         let policy = policy::job_policy(app, a, origin, d).await?;
-        sqlx::query("INSERT INTO routines(id,name,owner_id,command,repos,directory,origin,policy) VALUES($1,$2,$3,$4,$5,$6,$7,$8)").bind(&rid).bind(field(d,"name")?).bind(&a.uid).bind(field(d,"command")?).bind(repos).bind(directory(d["directory"].as_str())?).bind(origin).bind(policy).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO routines(id,name,owner_id,command,repos,folders,directory,origin,policy) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)").bind(&rid).bind(field(d,"name")?).bind(&a.uid).bind(field(d,"command")?).bind(repos).bind(folders).bind(directory(d["directory"].as_str())?).bind(origin).bind(policy).execute(&mut *tx).await?;
     }
     let mut r: Value =
         sqlx::query_scalar("SELECT to_jsonb(r) FROM routines r WHERE id=$1 FOR UPDATE")
@@ -161,12 +190,15 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
                 pause = true;
             }
         }
-        sqlx::query("UPDATE routines SET repos=$2,enabled=enabled AND NOT $3 WHERE id=$1")
-            .bind(&rid)
-            .bind(repos)
-            .bind(pause)
-            .execute(&mut *tx)
-            .await?;
+        // Folders use their owner's access, which the next owner supplies afresh
+        sqlx::query(
+            "UPDATE routines SET repos=$2,folders='[]',enabled=enabled AND NOT $3 WHERE id=$1",
+        )
+        .bind(&rid)
+        .bind(repos)
+        .bind(pause)
+        .execute(&mut *tx)
+        .await?;
         sqlx::query("UPDATE jobs SET status='aborted',token_digest=NULL WHERE routine=$1 AND status='queued'").bind(&rid).execute(&mut *tx).await?;
         sqlx::query("UPDATE routines SET owner_id=$2 WHERE id=$1")
             .bind(&rid)
@@ -211,7 +243,9 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
                     } else {
                         r["repos"].clone()
                     };
-                    sqlx::query("UPDATE routines SET name=coalesce($2,name),command=coalesce($3,command),repos=$4,directory=$5 WHERE id=$1").bind(&rid).bind(d["name"].as_str()).bind(d["command"].as_str()).bind(repos).bind(directory(d["directory"].as_str().or(r["directory"].as_str()))?).execute(&mut *tx).await?;
+                    let folders = d.get("folders").unwrap_or(&r["folders"]);
+                    let folders = validate_folders(&mut tx, &a.uid, folders, &repos).await?;
+                    sqlx::query("UPDATE routines SET name=coalesce($2,name),command=coalesce($3,command),repos=$4,folders=$5,directory=$6 WHERE id=$1").bind(&rid).bind(d["name"].as_str()).bind(d["command"].as_str()).bind(repos).bind(folders).bind(directory(d["directory"].as_str().or(r["directory"].as_str()))?).execute(&mut *tx).await?;
                 }
             }
             "routine.trigger" => {
@@ -221,7 +255,8 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
             }
             "routine.enable" | "routine.disable" => {
                 if op == "routine.enable" {
-                    validate_repos(&mut tx, &a.uid, &r["repos"]).await?;
+                    let repos = validate_repos(&mut tx, &a.uid, &r["repos"]).await?;
+                    validate_folders(&mut tx, &a.uid, &r["folders"], &repos).await?;
                 }
                 sqlx::query("UPDATE routines SET enabled=$2 WHERE id=$1")
                     .bind(&rid)
@@ -285,6 +320,9 @@ async fn upkeep(app: App) {
             eprintln!("Push: {e}");
         }
         if cycle % 30 == 0 {
+            if let Err(e) = super::folders::sync(&app).await {
+                eprintln!("Folders: {e:#}");
+            }
             if let Err(e) = skills::refresh(&app).await {
                 eprintln!("Skills: {e}");
             }
@@ -304,6 +342,28 @@ async fn upkeep(app: App) {
         cycle += 1;
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
+}
+
+/// The folders a job mounts, provided its owner can still use each.
+async fn folder_mounts(app: &App, routine: &Value) -> Result<Vec<engine::Mount>> {
+    let owner = field(routine, "owner_id")?;
+    let mut mounts = Vec::new();
+    for f in routine["folders"].as_array().into_iter().flatten() {
+        let chosen = super::folders::choose(&app.db, owner, f)
+            .await
+            .with_context(|| format!("Folder {}", opt(f, "name")))?;
+        let root = super::folders::root(&config::get(), field(&chosen, "folder_name")?)
+            .context("The operator removed this folder")?;
+        mounts.push(engine::Mount {
+            source: engine::Source::Folder {
+                root,
+                path: opt(&chosen, "path").into(),
+            },
+            target: format!("/workspace/{}", field(&chosen, "name")?),
+            writable: chosen["writable"] == true,
+        });
+    }
+    Ok(mounts)
 }
 
 async fn run(app: &App, jid: &str, token: &str) -> Result<(&'static str, String)> {
@@ -341,6 +401,7 @@ async fn run(app: &App, jid: &str, token: &str) -> Result<(&'static str, String)
     let name = format!("rally-{jid}");
     let worker = engine::Worker {
         workspace: Some(&root),
+        mounts: folder_mounts(app, &r).await?,
         env: &env,
         name: Some(&name),
         ..Default::default()

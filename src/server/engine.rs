@@ -101,6 +101,48 @@ pub async fn prepare_image() -> Result<()> {
     Ok(())
 }
 
+/// A directory a worker sees at `target`.
+#[derive(Clone, Debug)]
+pub struct Mount {
+    pub source: Source,
+    pub target: String,
+    pub writable: bool,
+}
+#[derive(Clone, Debug)]
+pub enum Source {
+    /// A path in the data directory.
+    Data(PathBuf),
+    /// A directory within a configured folder, checked as the worker starts.
+    Folder { root: PathBuf, path: PathBuf },
+}
+impl Mount {
+    /// A read-only view of a path in the data directory.
+    pub fn data(path: PathBuf, target: &str) -> Self {
+        Self {
+            source: Source::Data(path),
+            target: target.into(),
+            writable: false,
+        }
+    }
+    /// The Podman bind specification, given where the engine sees data directory paths.
+    fn volume(&self, data: impl Fn(&Path) -> Result<String>) -> Result<String> {
+        let source = match &self.source {
+            Source::Data(path) => data(path)?,
+            // Folders have the same path in the server and the engine
+            Source::Folder { .. } => self.resolve()?.to_string_lossy().into_owned(),
+        };
+        let mode = if self.writable { "rw" } else { "ro" };
+        Ok(format!("{source}:{}:{mode}", self.target))
+    }
+    /// Where the source is, as the server sees it.
+    fn resolve(&self) -> Result<PathBuf> {
+        match &self.source {
+            Source::Data(path) => Ok(path.clone()),
+            Source::Folder { root, path } => super::folders::resolve(root, path),
+        }
+    }
+}
+
 /// Where a worker process runs and what it can see.
 #[derive(Clone, Default)]
 pub struct Worker<'a> {
@@ -108,8 +150,7 @@ pub struct Worker<'a> {
     pub workspace: Option<&'a Path>,
     /// The harness's home, mounted at `/session`.
     pub home: Option<&'a Path>,
-    /// Extra read-only mounts as host paths and the paths the process sees them at.
-    pub mounts: Vec<(PathBuf, &'static str)>,
+    pub mounts: Vec<Mount>,
     pub env: &'a [(String, String)],
     pub name: Option<&'a str>,
 }
@@ -126,12 +167,12 @@ pub fn command(app: &App, worker: &Worker, program: &str, args: &[&str]) -> Resu
         if let Some(workspace) = worker.workspace {
             c.current_dir(workspace);
             // Processes share the host's filesystem, so mounts into the workspace become links
-            for (source, mount) in &worker.mounts {
-                if let Some(relative) = mount.strip_prefix("/workspace/") {
+            for mount in &worker.mounts {
+                if let Some(relative) = mount.target.strip_prefix("/workspace/") {
                     let link = workspace.join(relative);
                     std::fs::create_dir_all(link.parent().context("Missing mount parent")?)?;
                     let _ = std::fs::remove_file(&link);
-                    std::os::unix::fs::symlink(source, link)?;
+                    std::os::unix::fs::symlink(mount.resolve()?, link)?;
                 }
             }
         }
@@ -197,8 +238,8 @@ pub fn command(app: &App, worker: &Worker, program: &str, args: &[&str]) -> Resu
             ),
         ]);
     }
-    for (source, mount) in &worker.mounts {
-        c.args(["--volume", &format!("{}:{mount}:ro", host_path(source)?)]);
+    for mount in &worker.mounts {
+        c.args(["--volume", &mount.volume(&host_path)?]);
     }
     for (key, value) in worker.env {
         c.env(key, value).args(["--env", key]);
@@ -239,5 +280,85 @@ pub async fn finish(mut child: tokio::process::Child, name: Option<&str>) {
         .is_err()
     {
         let _ = child.kill().await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder(root: &Path, path: &str, writable: bool) -> Mount {
+        Mount {
+            source: Source::Folder {
+                root: root.into(),
+                path: path.into(),
+            },
+            target: "/workspace/notes".into(),
+            writable,
+        }
+    }
+
+    #[test]
+    fn folder_mounts_stay_inside_their_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("notes");
+        std::fs::create_dir_all(root.join("projects/rally")).unwrap();
+        std::os::unix::fs::symlink(dir.path(), root.join("escape")).unwrap();
+        let none = |_: &Path| -> Result<String> { unreachable!() };
+        let shown = root.join("projects/rally").display().to_string();
+        assert_eq!(
+            folder(&root, "projects/rally", true).volume(none).unwrap(),
+            format!("{shown}:/workspace/notes:rw")
+        );
+        assert!(
+            folder(&root, "projects/rally", false)
+                .volume(none)
+                .unwrap()
+                .ends_with(":ro")
+        );
+        for path in ["escape", "escape/notes", "../notes", "/etc", "absent"] {
+            assert!(folder(&root, path, false).volume(none).is_err(), "{path}");
+        }
+    }
+
+    /// Runs real containers when RALLY_TEST_PODMAN names an image with a shell, such as
+    /// docker.io/library/alpine:latest, and Podman is available.
+    #[test]
+    fn podman_honours_the_write_mode() {
+        let Ok(image) = std::env::var("RALLY_TEST_PODMAN") else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("notes");
+        std::fs::create_dir_all(&root).unwrap();
+        let none = |_: &Path| -> Result<String> { unreachable!() };
+        let write = |writable: bool| {
+            std::process::Command::new("podman")
+                .args([
+                    "run",
+                    "--rm",
+                    "--cap-drop=all",
+                    "--security-opt=no-new-privileges",
+                ])
+                .args([
+                    "--volume",
+                    &folder(&root, "", writable).volume(none).unwrap(),
+                ])
+                .args([
+                    image.as_str(),
+                    "sh",
+                    "-c",
+                    "echo written > /workspace/notes/probe",
+                ])
+                .status()
+                .unwrap()
+                .success()
+        };
+        assert!(!write(false) && !root.join("probe").exists());
+        assert!(write(true));
+        assert_eq!(
+            std::fs::read_to_string(root.join("probe")).unwrap(),
+            "written\n"
+        );
     }
 }

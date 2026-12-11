@@ -313,6 +313,38 @@ const OPS: &[(&str, &str, &str)] = &[
         "mission remote",
         "Dismiss a repository read request",
     ),
+    ("folder.list", "", "List host folders you can use"),
+    (
+        "folder.show",
+        "folder",
+        "Show a folder's sharing and where it is attached",
+    ),
+    (
+        "folder.browse",
+        "folder path",
+        "List the directories within a folder",
+    ),
+    (
+        "folder.share",
+        "folder private invites",
+        "Share a folder or make it private",
+    ),
+    (
+        "folder.add",
+        "mission folder path name writable confirm",
+        "Attach a folder or a directory within it",
+    ),
+    (
+        "folder.takeover",
+        "mission name confirm",
+        "Supply your access to an attached folder",
+    ),
+    (
+        "folder.withdraw",
+        "mission name",
+        "Withdraw your access from an attached folder",
+    ),
+    ("folder.remove", "mission name", "Detach a folder"),
     ("repo.list", "mission", "List tracked branches"),
     ("repo.status", "mission", "Inspect hosted checkout state"),
     (
@@ -393,12 +425,12 @@ const OPS: &[(&str, &str, &str)] = &[
     ),
     (
         "routine.create",
-        "name command triggers repos directory thread policy",
+        "name command triggers repos folders directory thread policy",
         "Create a cron or webhook routine",
     ),
     (
         "routine.update",
-        "routine name command triggers repos directory policy",
+        "routine name command triggers repos folders directory policy",
         "Edit a routine",
     ),
     ("routine.enable", "routine", "Enable a routine"),
@@ -494,6 +526,7 @@ const SWITCHES: &[&str] = &[
     "print-path",
     "oidc",
     "no-browser",
+    "writable",
 ];
 
 fn cli() -> Command {
@@ -603,6 +636,7 @@ pub fn main() -> Result<()> {
                 "invites",
                 "triggers",
                 "repos",
+                "folders",
                 "answer",
                 "settings",
                 "payload",

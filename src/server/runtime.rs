@@ -731,10 +731,11 @@ async fn drive(app: &App, rid: &str, token: &str, resuming: bool) -> Result<()> 
         ("RALLY_THREAD".into(), field(&r, "thread")?.into()),
         ("RALLY_RUN".into(), rid.into()),
     ]);
-    let mounts = vec![
-        (context.clone(), "/rally/context"),
-        (skills, "/workspace/.agents/skills"),
+    let mut mounts = vec![
+        engine::Mount::data(context.clone(), "/rally/context"),
+        engine::Mount::data(skills, "/workspace/.agents/skills"),
     ];
+    mounts.extend(workspace::mounts(app, mid).await?);
     let launch = app.harness.session();
     let protocol = launch.protocol;
     let mut shutdown = app.shutdown.clone();

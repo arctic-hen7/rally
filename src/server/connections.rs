@@ -230,7 +230,7 @@ async fn forward(
     };
     let (source, remote, owner, connection) = match scope {
         Scope::Mission(mid) if key == mid => {
-            let candidates=sqlx::query("SELECT name,remote,coalesce(upstream,remote) AS target,contributor,connection,read_only,(NOT needs_transfer AND can_read(contributor,mission)) AS active FROM repos WHERE mission=$1 AND ($2='@routes' OR name=$2) ORDER BY name")
+            let candidates=sqlx::query("SELECT name,remote,coalesce(upstream,remote) AS target,contributor,connection,read_only,(NOT needs_transfer AND can_read(contributor,mission)) AS active FROM repo_details WHERE mission=$1 AND ($2='@routes' OR name=$2) ORDER BY name")
                 .bind(&mid).bind(name).fetch_all(&app.db).await?;
             let rows: Vec<_> = candidates
                 .iter()
@@ -445,7 +445,7 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
             if d["confirm"] != true {
                 bail!("Confirm disconnection of all uses of this Git connection");
             }
-            sqlx::query("UPDATE repos SET needs_transfer=true,connection=NULL WHERE connection=$1")
+            sqlx::query("WITH paused AS (UPDATE repos SET connection=NULL WHERE connection=$1 RETURNING mission,name) UPDATE workspace_entries e SET needs_transfer=true FROM paused WHERE e.mission=paused.mission AND e.name=paused.name")
                 .bind(cid)
                 .execute(&mut *tx)
                 .await?;

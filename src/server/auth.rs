@@ -347,6 +347,16 @@ pub async fn oidc_callback(
         return Err(anyhow::anyhow!("Bootstrap the organisation owner first").into());
     }
     let uid:String=sqlx::query_scalar("INSERT INTO people(id,name,subject) VALUES($1,$2,$3) ON CONFLICT(subject) DO UPDATE SET name=excluded.name RETURNING id").bind(id("u")).bind(name).bind(subject).fetch_one(&app.db).await?;
+    // A verified address follows the provider, unless another account already holds it
+    if claims["email_verified"] == true
+        && let Some(email) = claims["email"]
+            .as_str()
+            .map(str::trim)
+            .filter(|e| e.contains('@'))
+    {
+        sqlx::query("UPDATE people SET email=lower($2) WHERE id=$1 AND email IS DISTINCT FROM lower($2) AND NOT EXISTS(SELECT 1 FROM people WHERE email=lower($2))")
+            .bind(&uid).bind(email).execute(&app.db).await?;
+    }
     if let Some(cli) = flow.get::<Option<Value>, _>("cli_return") {
         let code = secret();
         execute(

@@ -402,7 +402,12 @@ pub async fn watch(app: App) -> Result<()> {
     let mut stop = app.shutdown.clone();
     loop {
         match reload() {
-            Ok(true) => println!("Applied the edited Rally configuration"),
+            Ok(true) => {
+                println!("Applied the edited Rally configuration");
+                if let Err(e) = folders::sync(&app).await {
+                    eprintln!("Folders: {e:#}");
+                }
+            }
             Ok(false) => {}
             Err(e) => eprintln!("Kept the previous Rally configuration: {e:#}"),
         }
@@ -463,9 +468,7 @@ mod tests {
     fn the_example_documents_the_defaults() {
         let dir = Path::new("/etc/rally");
         let example = Config::parse(include_str!("../../examples/rally.toml"), dir).unwrap();
-        let mut defaults = Config::default();
-        defaults.data = dir.join("data");
-        assert_eq!(example, defaults);
+        assert_eq!(example, Config::parse("", dir).unwrap());
     }
 
     #[test]

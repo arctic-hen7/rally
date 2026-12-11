@@ -8,6 +8,7 @@ mod conversations;
 mod dictation;
 mod engine;
 mod environments;
+mod folders;
 mod git;
 pub mod harness;
 mod notify;
@@ -21,6 +22,7 @@ mod secrets;
 mod skills;
 mod triggers;
 mod voice;
+mod workspace;
 
 use anyhow::{Context, Result, bail};
 use axum::{
@@ -269,6 +271,7 @@ async fn rpc(
         }
         s if s.starts_with("skill.") => skills::call(&app, &a, s, &data).await?,
         s if s.starts_with("repo.") => git::call(&app, &a, s, &data).await?,
+        s if s.starts_with("folder.") => folders::call(&app, &a, s, &data).await?,
         s if s.starts_with("hook.") => triggers::manage(&app, &a, s, &data).await?,
         s if s.starts_with("routine.") => routines::call(&app, &a, s, &data).await?,
         s if s.starts_with("inbox.") || s.starts_with("device.") => {
@@ -371,6 +374,7 @@ pub async fn serve(harness: Arc<harness::Installed>) -> Result<()> {
         environments: Default::default(),
     };
     voice::recover(&app).await?;
+    folders::sync(&app).await?;
     let assets =
         PathBuf::from(std::env::var("RALLY_WEB_DIR").unwrap_or_else(|_| "web/dist".into()));
     let router = Router::new()

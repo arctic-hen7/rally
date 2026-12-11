@@ -57,7 +57,7 @@ The production build outputs `web/dist`, which the Rust server serves directly. 
 
 ## Exercise real worker containers
 
-Run `python3 tests/compose_setup.py` on a host with podman-compose and PyYAML to check fresh setup, the generated settings and their mounts, and repeat setup in a temporary checkout.
+Run `RALLY_TEST_PODMAN=docker.io/library/alpine:latest cargo test -p rally-server podman` to check that Podman refuses writes to read-only folder mounts and accepts them in writable ones. Run `python3 tests/compose_setup.py` on a host with podman-compose and PyYAML to check fresh setup, the generated settings and their mounts, and repeat setup in a temporary checkout.
 
 Use a disposable installation with a separate Compose project, socket owner or dedicated Podman user, data directory, credentials, network, published port and runtime image tag. Run the commands below from the repository root. Copy `tests/provider.toml` into a disposable config directory as `codex.toml`, beside a `rally.toml` written like the one `scripts/setup-compose.sh` creates, with `harness.auth = "provider"`. Supply the Compose variables, including `RALLY_HOST_CONFIG` naming that directory, as `test.env` and keep both out of version control. The provider override mounts an offline Responses API fixture into a separate container on the test network. It requires no model account.
 

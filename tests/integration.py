@@ -10,6 +10,7 @@ import git_connections
 import git_routing
 import cli_headers
 import features
+import folders
 import personal_chats
 import os
 import pathlib
@@ -144,9 +145,10 @@ class Suite:
             self.process.terminate()
             self.process.wait(timeout=25)
 
-    def req(self, op, data=None, token=None, denied=False):
+    def req(self, op, data=None, token=None, denied=False, opener=None):
+        """Calls the API with a bearer token, or as the browser session in `opener`."""
         headers = {"Content-Type": "application/json"}
-        token = self.token if token is None else token
+        token = self.token if token is None and opener is None else token
         if token:
             headers["Authorization"] = "Bearer " + token
         path = op if op.startswith("/") else "/api/" + op
@@ -154,7 +156,7 @@ class Suite:
             self.url + path, json.dumps(data or {}).encode(), headers
         )
         try:
-            with urllib.request.urlopen(r, timeout=90) as response:
+            with (opener or urllib.request.build_opener()).open(r, timeout=90) as response:
                 result = json.load(response)
         except urllib.error.HTTPError as e:
             detail = json.load(e)
@@ -354,6 +356,8 @@ class Suite:
 
         user = who()
         assert user["name"] == "OIDC Teammate" and not user["owner"]
+        self.teammate = opener
+        self.teammate_id = user["id"]
         self.req("account.role", {"person": user["id"], "role": "admin"})
         assert who()["admin"] is True
         see = urllib.request.Request(
@@ -898,6 +902,7 @@ def main():
                 suite.conversations()
                 suite.harness_recycling()
                 personal_chats.contract(suite, wait)
+                folders.contract(suite, wait)
                 suite.git_and_skills()
                 suite.routines()
                 git_connections.contract(suite, wait)

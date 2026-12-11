@@ -17,6 +17,13 @@ def encode(value):
 
 class Issuer:
     def __init__(self, root):
+        fixture = self
+        # Claims about the signed-in person, which a test may change between logins
+        self.claims = {
+            "name": "OIDC Teammate",
+            "email": "Teammate@rally.test",
+            "email_verified": True,
+        }
         key = root / "issuer.pem"
         subprocess.run(
             [
@@ -106,7 +113,7 @@ class Issuer:
                     return
                 claims = {
                     "sub": "subject-1",
-                    "name": "OIDC Teammate",
+                    **fixture.claims,
                     "iss": issuer,
                     "aud": "rally",
                     "nonce": original["nonce"],

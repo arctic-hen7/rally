@@ -36,8 +36,8 @@ const ROLES: &[Role] = &[
     role!("reader","Reader", Mission=>["mission.list","mission.show","thread.list","run.list"], Conversation=>["thread.show","read"], Run=>["run.show"], Search=>["search"]),
     role!("participant","Participant", Conversation=>["post","dispatch","thread.fork","thread.side"], Mission=>["thread.create"]),
     role!("coordinator","Coordinator", Run=>["run.steer","run.stop","run.answer"], Conversation=>["thread.model"]),
-    role!("mission-manager","Mission manager", Organisation=>["mission.create"], Mission=>["mission.update","mission.fork","member.list","member.add","member.remove","repo.add","repo.attach","repo.dismiss","repo.remove"], Conversation=>["thread.rename"],SkillAttachment=>["skill.attach","skill.detach"]),
-    role!("repository-operator","Repository operator",Mission=>["repo.list","repo.requests","repo.sync","repo.wip","repo.push","repo.return","repo.takeover","repo.withdraw"],Organisation=>["routing.resolve"]),
+    role!("mission-manager","Mission manager", Organisation=>["mission.create","folder.list","folder.browse"], Mission=>["mission.update","mission.fork","member.list","member.add","member.remove","repo.add","repo.attach","repo.dismiss","repo.remove","folder.add","folder.remove"], Conversation=>["thread.rename"],SkillAttachment=>["skill.attach","skill.detach"]),
+    role!("repository-operator","Repository operator",Mission=>["repo.list","repo.requests","repo.sync","repo.wip","repo.push","repo.return","repo.takeover","repo.withdraw","folder.takeover","folder.withdraw"],Organisation=>["routing.resolve"]),
     role!("editor","Agent and skill editor", Organisation=>["agent.list","agent.create","models.list","skill.list","skill.create","skill.import"], Agent=>["agent.show","agent.update"], OwnAgent=>["instructions.read","instructions.update"], Skill=>["skill.show","skill.edit","skill.reconnect"], Mission=>["skill.bundle"], Attachment=>["resource.privacy"]),
     role!("automation-manager","Automation manager", RoutineOrigin=>["routine.list","routine.preview"], RoutineDestination=>["routine.create"], Routine=>["routine.show","routine.update","routine.enable","routine.disable","routine.trigger","routine.transfer","routine.transfer-preview"], Organisation=>["hook.list","hook.show","hook.create","hook.token","hook.revoke","hook.remove"]),
     role!("secrets-manager","Secrets and connections manager", Attachment=>["secrets.list","secrets.apply"], Organisation=>["connection.list","connection.usage","connection.create","connection.update","connection.remove"]),
@@ -57,6 +57,8 @@ const HUMAN_ONLY: &[&str] = &[
     "voice.settings",
     "voice.start",
     "voice.end",
+    "folder.show",
+    "folder.share",
 ];
 fn rule(action: &str) -> Option<Target> {
     ROLES

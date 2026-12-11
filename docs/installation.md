@@ -45,6 +45,8 @@ Worker and provider secrets belong in dotenv files named by `runtime.env_file` a
 
 The release server image names its matching worker, so `runtime.image` and `runtime.mode` need no setting. To add system tools, see [Customise the worker](agents.md). Set `runtime.mounts`, `runtime.env` and `runtime.env_file` for bind mounts and environment shared by every agent and routine. Mount sources are paths as the Podman service sees them. The shared `rally-harness` container receives neither. `harness.adapter` selects the hosted harness (`codex` or `acp`) and `runtime.workers` the maximum simultaneous agent runs.
 
+Host directories people can attach to their missions are configured as `[[folders]]`. [Host folders](folders.md)
+
 The release server image includes the web app and the pinned embedding model. Workers need access to Rally and your configured model provider. The server needs network access to Git remotes. For a same-network forge, an organisation routing rule can explicitly select an HTTP destination. Users configure their forge accounts in Settings under **Git connections**. For a private CA, put its PEM bundle in the config directory and set `git.ca_file`, for example `ca_file = "forge-ca.pem"`. [Hosted Git configuration](git-connections.md#using-an-internal-http-forge)
 
 ## Codex configuration and login
