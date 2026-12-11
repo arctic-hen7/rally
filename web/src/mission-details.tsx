@@ -8,6 +8,7 @@ import { Avatar } from './components/identity';
 import { Actions, Button, IconButton } from './components/controls';
 import { FieldError, Panel, PanelBody, PanelHeader, Section } from './components/layout';
 import { kindOf, nounsFor } from './place';
+import { MissionFolders } from './folders';
 
 // Settings for the open mission, workspace or bot chat and its current conversation
 export function MissionDetails({
@@ -25,6 +26,8 @@ export function MissionDetails({
     setInvite,
     attach,
     takeOver,
+    attachFolder,
+    takeOverFolder,
     wip,
     close,
 }: any) {
@@ -200,6 +203,7 @@ export function MissionDetails({
                         </div>
                     ))}
                 </Section>
+                <MissionFolders m={m} me={me} act={act} attach={attachFolder} takeOver={takeOverFolder} />
                 {kind !== 'bot' && (
                     <Section
                         title="Members"

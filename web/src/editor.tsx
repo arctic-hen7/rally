@@ -15,6 +15,7 @@ import { RouteFields, TransportWarning } from './git-routing';
 import { GitAccess } from './git-connections';
 import { TriggerEditor } from './triggers';
 import { CheckoutFields, RepositoryEditor, type Checkout } from './repositories';
+import { FolderListEditor, FolderPicker } from './folders';
 import { api, confirmMembershipChange, type Data } from './api';
 import type { Field, Form } from './forms';
 import { ModelFields } from './models';
@@ -156,6 +157,16 @@ function EditorField({
                     change={setValue}
                 />
             );
+        case 'folder':
+            return (
+                <FolderPicker
+                    value={data}
+                    share
+                    change={(next) => setData((current) => ({ ...current, ...next }))}
+                />
+            );
+        case 'folders':
+            return <FolderListEditor value={value || []} change={setValue} />;
         case 'checkout':
             return (
                 <CheckoutFields

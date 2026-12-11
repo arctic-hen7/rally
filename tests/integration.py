@@ -923,6 +923,7 @@ def main():
                             RALLY_TEST_PASSWORD=PASSWORD,
                             RALLY_TEST_HARNESS="1",
                             RALLY_TEST_GIT_ORIGIN=suite.forge.origin,
+                            RALLY_TEST_FOLDER="notes",
                         ),
                         check=True,
                     )

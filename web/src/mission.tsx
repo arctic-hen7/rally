@@ -9,6 +9,7 @@ import {
     Bell,
     Check,
     ChevronDown,
+    FolderOpen,
     GitBranch,
     GitFork,
     Info,
@@ -273,6 +274,29 @@ export function Mission({
             fields: [{ key: 'connection', label: 'Git connection', type: 'git-access' }],
             submit: 'Use my Git access',
         });
+    const attachFolder = () =>
+        edit({
+            title: 'Attach folder',
+            op: 'folder.add',
+            initial: { mission: m.id, path: '' },
+            fields: [{ key: 'folder', label: 'Folder', type: 'folder' }],
+            submit: 'Attach to ' + nouns.place,
+        });
+    const takeOverFolder = (f: any) =>
+        edit({
+            title: 'Take over ' + f.name,
+            op: 'folder.takeover',
+            initial: { mission: m.id, name: f.name },
+            fields: [
+                {
+                    key: 'confirm',
+                    type: 'checkbox',
+                    required: true,
+                    label: `Let every present and future member here, and their agents, ${f.writable ? 'read and change' : 'read'} this directory using my access to ${f.folder_name}`,
+                },
+            ],
+            submit: 'Use my folder access',
+        });
     const attach = (remote?: string) =>
         edit({
             title: 'Attach read-only repository',
@@ -514,6 +538,12 @@ export function Mission({
                                     <GitBranch />
                                     {m.repos.length} {m.repos.length === 1 ? 'repository' : 'repositories'}
                                 </Button>
+                                {!!m.folders?.length && (
+                                    <Button tone="quiet" className="px-2" onClick={showDetails}>
+                                        <FolderOpen />
+                                        {m.folders.length} {m.folders.length === 1 ? 'folder' : 'folders'}
+                                    </Button>
+                                )}
                             </div>
                         </header>
                         <nav
@@ -788,6 +818,17 @@ export function Mission({
                                                 <Button onClick={() => takeOver(r)}>Take over</Button>
                                             </Notice>
                                         ))}
+                                    {(m.folders || [])
+                                        .filter((f: any) => f.needs_transfer)
+                                        .map((f: any) => (
+                                            <Notice tone="warning" key={'folder-' + f.name}>
+                                                <FolderOpen />
+                                                <span>
+                                                    Folder access paused for <b>{f.name}</b>.
+                                                </span>
+                                                <Button onClick={() => takeOverFolder(f)}>Take over</Button>
+                                            </Notice>
+                                        ))}
                                     {conflicts.map((r: any) => (
                                         <Notice tone="warning" key={r.name}>
                                             <GitBranch />
@@ -888,7 +929,7 @@ export function Mission({
                             invite,
                             setInvite,
                         }}
-                        {...{ attach, takeOver, wip }}
+                        {...{ attach, takeOver, attachFolder, takeOverFolder, wip }}
                         close={() => setDetails(false)}
                     />
                 )

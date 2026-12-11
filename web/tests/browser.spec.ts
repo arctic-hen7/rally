@@ -520,6 +520,37 @@ test('delegate a personal Git connection to a repository and withdraw it', async
     await expect(page.getByRole('button', { name: 'Withdraw my access' })).toBeVisible();
 });
 
+test('attach a directory within a folder, then withdraw and take it over', async ({ page }, info) => {
+    test.skip(!process.env.RALLY_TEST_FOLDER, 'Requires a configured folder');
+    await page.goto('/missions/' + mission);
+    await page.getByRole('button', { name: 'Mission details', exact: true }).click();
+    await page.getByRole('button', { name: 'Attach folder' }).click();
+    await expect(page.getByRole('combobox', { name: /^Folder/ })).toHaveValue(/^fd_/);
+    // Hidden directories and symbolic links stay out of the browser
+    await expect(page.getByRole('button', { name: '.stversions' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'escape' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'projects', exact: true }).click();
+    await page.getByRole('button', { name: 'rally', exact: true }).click();
+    await expect(page.getByRole('navigation', { name: 'Directory' })).toContainText('rally');
+    await expect(page.getByLabel('Name in the workspace')).toHaveAttribute('placeholder', 'rally');
+    await page.getByLabel('Name in the workspace').fill('release-notes');
+    await page.getByRole('checkbox', { name: 'Agents may change it' }).check();
+    await page.getByRole('checkbox', { name: /read and change this directory/ }).check();
+    await page.screenshot({ path: info.outputPath('folder-picker.png') });
+    await page.getByRole('button', { name: /^Attach to/ }).click();
+    await expect(page.getByText('notes/projects/rally · writable · Contributed by Morgan Lee')).toBeVisible();
+    await expect(page.getByRole('button', { name: '1 folder' })).toBeVisible();
+    await page.getByRole('button', { name: 'Withdraw my access' }).last().click();
+    const paused = page.getByText('Folder access paused for');
+    await expect(paused).toBeVisible();
+    await paused.locator('..').getByRole('button', { name: 'Take over' }).click();
+    await page.getByRole('checkbox', { name: /using my access to notes/ }).check();
+    await page.getByRole('button', { name: 'Use my folder access' }).click();
+    await expect(paused).toHaveCount(0);
+    await page.goto('/settings');
+    await page.getByRole('button', { name: 'Sharing' }).click();
+    await expect(page.getByText(/release-notes · \/projects\/rally/)).toBeVisible();
+});
 test('private repository URL suggestions respect manual edits and requests can be attached read-only', async ({
     page,
 }) => {

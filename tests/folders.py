@@ -123,8 +123,6 @@ def contract(s, wait):
     assert state(mid) == {"context": "writable"}
     api("folder.remove", {"mission": other, "name": "notes"}, s.bob)
     assert state(other, s.bob) == {}
-    s.settings.pop("folders")
-    s.configure()
     print(
         "Passed: folder ownership by verified email, private and shared access, subfolders, symlink refusal, mounts, routines and operator changes",
         flush=True,

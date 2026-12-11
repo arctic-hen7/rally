@@ -58,6 +58,7 @@ export const routineFields = [
     { key: 'directory', label: 'Working directory', placeholder: '.' },
     { key: 'triggers', label: 'Triggers', type: 'triggers' },
     { key: 'repos', label: 'Workspace repositories', type: 'repositories' },
+    { key: 'folders', label: 'Folders', type: 'folders' },
 ];
 export function Manage({ page, data, edit, act, user, revision, refresh }: any) {
     const [selected, setSelected] = useState(''),

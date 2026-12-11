@@ -5,6 +5,7 @@ import { choice, options, required, type Form } from './forms';
 import { GitConnections } from './git-connections';
 import { GitRoutes } from './git-routing';
 import { ModelSettings } from './access';
+import { FolderSettings } from './folders';
 import { Avatar, StatusDot } from './components/identity';
 import { Actions, Button, CheckLabel, FieldLabel, Input, Select } from './components/controls';
 import { Page, Section, SettingRow, TopBar } from './components/layout';
@@ -106,6 +107,7 @@ export function SettingsPage({
             </TopBar>
             <Page narrow>
                 <GitConnections revision={revision} edit={edit} />
+                <FolderSettings data={data} />
                 {(user.owner || user.admin) && <GitRoutes edit={edit} revision={revision} />}
                 {(user.owner || user.admin) && <ModelSettings />}
                 {(user.owner || user.admin) && <VoiceSettings voice={data.voice} act={act} />}
