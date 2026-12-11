@@ -68,10 +68,12 @@ drain = 120
 # ca_file = "forge-ca.pem"
 
 # Single sign-on. Set RALLY_OIDC_CLIENT_SECRET in the environment for a confidential client.
+# RALLY_OIDC_CLIENT_ID in the environment overrides client_id.
 # [oidc]
 # issuer = "https://id.example.org/application/o/rally/"
 # client_id = "rally"
 
+# RALLY_VAPID_PUBLIC and RALLY_VAPID_CONTACT in the environment override these.
 [push]
 # VAPID public key for background notifications. Set RALLY_VAPID_PRIVATE in the environment.
 # vapid_public = "BExample"

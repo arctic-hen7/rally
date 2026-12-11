@@ -29,6 +29,10 @@ services:
             RALLY_BOOTSTRAP_SECRET: ${RALLY_BOOTSTRAP_SECRET:?Set RALLY_BOOTSTRAP_SECRET}
             RALLY_OIDC_CLIENT_SECRET: ${RALLY_OIDC_CLIENT_SECRET:-}
             RALLY_VAPID_PRIVATE: ${RALLY_VAPID_PRIVATE:-}
+            # Optional overrides of oidc.client_id, push.vapid_public and push.contact
+            RALLY_OIDC_CLIENT_ID: ${RALLY_OIDC_CLIENT_ID:-}
+            RALLY_VAPID_PUBLIC: ${RALLY_VAPID_PUBLIC:-}
+            RALLY_VAPID_CONTACT: ${RALLY_VAPID_CONTACT:-}
         volumes:
             - ${RALLY_HOST_CONFIG:-./config}:/etc/rally:ro
             - ${RALLY_HOST_DATA:?Set an absolute host data path}:/var/lib/rally

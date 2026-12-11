@@ -34,6 +34,8 @@ Secrets stay out of the file. The server reads these from its environment, which
 | `RALLY_OIDC_CLIENT_SECRET` | Secret of a confidential OIDC client. |
 | `RALLY_VAPID_PRIVATE` | Private VAPID key for push notifications. |
 
+`RALLY_OIDC_CLIENT_ID`, `RALLY_VAPID_PUBLIC` and `RALLY_VAPID_CONTACT` may also come from the environment, for operators who keep them beside the matching secrets. They take priority over `oidc.client_id`, `push.vapid_public` and `push.contact`, and apply only when the server starts.
+
 Worker and provider secrets belong in dotenv files named by `runtime.env_file` and `harness.env_file`. Compose also reads these from `.env`:
 
 | Variable | Purpose |
@@ -65,7 +67,7 @@ If the provider requires interactive reauthentication, Settings shows the error 
 
 ## OIDC and push
 
-Register `https://YOUR-RALLY/auth/oidc/callback` as an exact redirect URI at your identity provider. Set `issuer` and `client_id` under `[oidc]` and, for a confidential client, `RALLY_OIDC_CLIENT_SECRET` in the environment. A successful trusted-issuer login provisions a member keyed by issuer and subject, and records the email address when the provider marks it verified. Bootstrap the first owner using the setup screen. Add the new OIDC member to missions or groups, or grant access to all missions by choosing Admin for that account in Settings. The browser and CLI use the same provider registration.
+Register `https://YOUR-RALLY/auth/oidc/callback` as an exact redirect URI at your identity provider. Set `issuer` and `client_id` under `[oidc]`, or the client ID as `RALLY_OIDC_CLIENT_ID`, and, for a confidential client, `RALLY_OIDC_CLIENT_SECRET` in the environment. A successful trusted-issuer login provisions a member keyed by issuer and subject, and records the email address when the provider marks it verified. Bootstrap the first owner using the setup screen. Add the new OIDC member to missions or groups, or grant access to all missions by choosing Admin for that account in Settings. The browser and CLI use the same provider registration.
 
 Generate a P-256 VAPID pair with `bunx web-push generate-vapid-keys`. Set the public value as `push.vapid_public` and the private value as `RALLY_VAPID_PRIVATE`, and set `push.contact` to a reachable mailto address. Each device registers from Settings. Browsers use their own push service, so the server needs outbound HTTPS to that service.
 

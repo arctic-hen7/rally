@@ -125,13 +125,17 @@ pub struct Git {
 #[serde(deny_unknown_fields)]
 pub struct Oidc {
     pub issuer: String,
+    /// Also settable as RALLY_OIDC_CLIENT_ID, which takes priority.
+    #[serde(default)]
     pub client_id: String,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields, default)]
 pub struct Push {
+    /// Also settable as RALLY_VAPID_PUBLIC, which takes priority.
     pub vapid_public: Option<String>,
+    /// Also settable as RALLY_VAPID_CONTACT, which takes priority.
     pub contact: String,
     /// Push services devices may subscribe through.
     pub hosts: Vec<String>,
@@ -277,6 +281,26 @@ impl Config {
         }
         Ok(c)
     }
+    /// Applies the public identifiers an operator may keep beside their secrets in the
+    /// environment, which takes priority over the file.
+    fn overlay(&mut self, lookup: impl Fn(&str) -> Option<String>) -> Result<()> {
+        let lookup = |key| lookup(key).filter(|v| !v.is_empty());
+        if let Some(oidc) = &mut self.oidc {
+            if let Some(id) = lookup("RALLY_OIDC_CLIENT_ID") {
+                oidc.client_id = id;
+            }
+            if oidc.client_id.is_empty() {
+                bail!("Set oidc.client_id or RALLY_OIDC_CLIENT_ID");
+            }
+        }
+        if let Some(key) = lookup("RALLY_VAPID_PUBLIC") {
+            self.push.vapid_public = Some(key);
+        }
+        if let Some(contact) = lookup("RALLY_VAPID_CONTACT") {
+            self.push.contact = contact;
+        }
+        Ok(())
+    }
     /// Where workers reach the server.
     pub fn worker_url(&self) -> &str {
         self.engine
@@ -339,6 +363,7 @@ fn read(path: &Path) -> Result<(String, Config)> {
         .with_context(|| format!("Read Rally configuration {}", path.display()))?;
     let dir = path.parent().context("Missing configuration directory")?;
     let config = Config::parse(&text, dir)
+        .and_then(|mut c| c.overlay(|key| std::env::var(key).ok()).map(|_| c))
         .with_context(|| format!("Invalid Rally configuration {}", path.display()))?;
     Ok((rally_teams::digest(&text), config))
 }
@@ -469,6 +494,26 @@ mod tests {
         let dir = Path::new("/etc/rally");
         let example = Config::parse(include_str!("../../examples/rally.toml"), dir).unwrap();
         assert_eq!(example, Config::parse("", dir).unwrap());
+    }
+
+    #[test]
+    fn the_environment_supplies_public_identifiers_first() {
+        let dir = Path::new("/etc/rally");
+        let text = "[oidc]\nissuer = 'https://id.test'\nclient_id = 'file'\n[push]\ncontact = 'mailto:file@test'";
+        let env = |key: &str| match key {
+            "RALLY_OIDC_CLIENT_ID" => Some("environment".to_string()),
+            "RALLY_VAPID_PUBLIC" => Some("BKey".into()),
+            "RALLY_VAPID_CONTACT" => Some(String::new()),
+            _ => None,
+        };
+        let mut c = Config::parse(text, dir).unwrap();
+        c.overlay(env).unwrap();
+        assert_eq!(c.oidc.unwrap().client_id, "environment");
+        assert_eq!(c.push.vapid_public.as_deref(), Some("BKey"));
+        assert_eq!(c.push.contact, "mailto:file@test");
+        let mut missing = Config::parse("[oidc]\nissuer = 'https://id.test'", dir).unwrap();
+        assert!(missing.overlay(|_| None).is_err());
+        assert!(missing.overlay(env).is_ok());
     }
 
     #[test]

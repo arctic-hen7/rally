@@ -60,6 +60,7 @@ class Suite:
             CLAUDE_CONFIG_DIR=str(root / "home/.claude"),
             RALLY_CONFIG_DIR=str(root / "profile"),
             RALLY_BOOTSTRAP_SECRET=secrets.token_hex(16),
+            RALLY_OIDC_CLIENT_ID="rally",
             DATABASE_URL=database,
             PATH=str(BIN) + ":" + os.environ["PATH"],
             RALLY_WEB_DIR=str(ROOT / "web/dist"),
@@ -81,7 +82,8 @@ class Suite:
                 "program": str(ROOT / "tests/harness.py"),
             },
             "git": {"ca_file": str(self.forge.ca)},
-            "oidc": {"issuer": self.issuer.url, "client_id": "rally"},
+            # The client ID comes from the environment, which the server prefers to the file
+            "oidc": {"issuer": self.issuer.url, "client_id": "file"},
         }
         self.configure()
         self.env["GIT_CONFIG_COUNT"] = "1"
