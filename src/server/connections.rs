@@ -168,7 +168,8 @@ pub async fn probe(
     if !reference.is_empty() {
         cmd.arg(reference);
     }
-    engine::output(cmd).await.map_err(|_| {
+    engine::output(cmd).await.map_err(|e| {
+        eprintln!("Git access check for {remote} via {upstream} at {reference:?}: {e:#}");
         anyhow::anyhow!("Could not read this repository and ref using the selected Git access")
     })?;
     Ok(())
@@ -179,7 +180,11 @@ pub async fn proxy(
     Path((key, name, operation)): Path<(String, String, String)>,
     req: Request,
 ) -> ApiResult {
-    Ok(forward(&app, &key, &name, &operation, req).await?)
+    let result = forward(&app, &key, &name, &operation, req).await;
+    if let Err(e) = &result {
+        eprintln!("Git proxy {key}/{name}/{operation}: {e:#}");
+    }
+    Ok(result?)
 }
 async fn forward(
     app: &App,
@@ -326,6 +331,7 @@ async fn forward(
         .pop_if_empty()
         .extend(operation.split('/'));
     url.set_query(query);
+    let target = url.to_string();
     let mut request = app.git_http.request(req.method().clone(), url);
     if let Some(id) = connection {
         let row=sqlx::query("SELECT username,ciphertext FROM git_connections WHERE id=$1 AND owner_id=$2 AND origin=$3")
@@ -353,15 +359,37 @@ async fn forward(
             req.into_body().into_data_stream(),
         ));
     }
-    let result = request.send().await.context("Git upstream unavailable")?;
+    let result = request
+        .send()
+        .await
+        .with_context(|| format!("Requesting {target}"))
+        .context("Git upstream unavailable")?;
     if result.status().is_redirection() {
-        bail!("Git upstream redirects are disabled");
+        let location = result
+            .headers()
+            .get("location")
+            .and_then(|h| h.to_str().ok())
+            .unwrap_or("");
+        return Err(anyhow::anyhow!("{target} redirected to {location:?}")
+            .context("Git upstream redirects are disabled"));
     }
     if !result.status().is_success() {
-        let status = if result.status().as_u16() == 401 {
+        let upstream = result.status();
+        let detail: String = result
+            .text()
+            .await
+            .unwrap_or_default()
+            .chars()
+            .take(400)
+            .collect();
+        eprintln!(
+            "Git upstream {target} returned {upstream}: {}",
+            detail.trim()
+        );
+        let status = if upstream.as_u16() == 401 {
             axum::http::StatusCode::FORBIDDEN
         } else {
-            result.status()
+            upstream
         };
         return Ok((status, "Git upstream declined the request").into_response());
     }
@@ -371,13 +399,15 @@ async fn forward(
         "result"
     };
     let content = format!("application/x-{service}-{kind}");
-    if result
+    let received = result
         .headers()
         .get("content-type")
-        .and_then(|h| h.to_str().ok())
-        != Some(&content)
-    {
-        bail!("Upstream did not return a Git smart HTTP response");
+        .and_then(|h| h.to_str().ok());
+    if received != Some(&content) {
+        return Err(
+            anyhow::anyhow!("{target} answered with content type {received:?}")
+                .context("Upstream did not return a Git smart HTTP response"),
+        );
     }
     Ok(Response::builder()
         .header("content-type", content)
