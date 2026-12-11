@@ -317,27 +317,23 @@ pub(super) async fn host(app: &App) -> Result<Arc<Host>> {
 }
 
 /// Restarts the shared harness to shed what it accumulates, preferring a moment nothing uses it.
+/// It restarts once idle after `harness.recycle` uses. Once it has served twice that, new runs
+/// wait up to `harness.drain` for in-flight ones, then it restarts anyway and they resume.
+#[derive(Default)]
 struct Recycling {
-    /// Uses after which the harness restarts once nothing is using it.
-    after: usize,
-    /// How long new runs wait for in-flight ones once it has served twice that, before it
-    /// restarts anyway and the runs it interrupts resume.
-    drain: Duration,
     draining: Option<Instant>,
 }
 
 impl Recycling {
-    fn new() -> Result<Self> {
-        Ok(Self {
-            after: var("RALLY_HARNESS_RECYCLE", "100").parse::<usize>()?.max(1),
-            drain: Duration::from_secs(var("RALLY_HARNESS_DRAIN", "120").parse()?),
-            draining: None,
-        })
-    }
     /// Restarts a worn harness if it can, and returns whether new runs should wait meanwhile.
     async fn check(&mut self, app: &App) -> bool {
         // A drain lasts only while each check continues it
         let since = self.draining.take();
+        let settings = config::get();
+        let (after, drain) = (
+            settings.harness.recycle,
+            Duration::from_secs(settings.harness.drain),
+        );
         let mut current = app.host.lock().await;
         let Some(host) = current.as_ref() else {
             return false;
@@ -345,12 +341,12 @@ impl Recycling {
         let served = host.served.load(Ordering::Relaxed);
         // Every user holds a clone, taken under this lock, so the slot's own reference means idle
         let idle = Arc::strong_count(host) == 1;
-        if served < self.after || !idle && served < 2 * self.after {
+        if served < after || !idle && served < 2 * after {
             return false;
         }
         if !idle {
             let since = since.unwrap_or_else(Instant::now);
-            if since.elapsed() < self.drain {
+            if since.elapsed() < drain {
                 self.draining = Some(since);
                 return true;
             }
@@ -612,10 +608,18 @@ pub async fn catalogue(app: App) -> Result<()> {
     }
 }
 
+/// The operator's environment for every worker.
 pub fn environment() -> Result<Vec<(String, String)>> {
-    let map: std::collections::BTreeMap<String, String> =
-        serde_json::from_str(&var("RALLY_RUNTIME_ENV", "{}"))?;
-    Ok(map.into_iter().collect())
+    let runtime = &config::get().runtime;
+    let mut env: Vec<_> = runtime.env.clone().into_iter().collect();
+    if let Some(path) = &runtime.env_file {
+        for entry in dotenvy::from_path_iter(path)
+            .with_context(|| format!("Read worker environment {}", path.display()))?
+        {
+            env.push(entry?);
+        }
+    }
+    Ok(env)
 }
 
 pub async fn supervise(app: App) -> Result<()> {
@@ -643,8 +647,7 @@ pub async fn supervise(app: App) -> Result<()> {
     let mut changes = sqlx::postgres::PgListener::connect_with(&app.db).await?;
     changes.listen("rally_runs").await?;
     let mut fallback = tokio::time::interval(Duration::from_secs(2));
-    let parallel = var("RALLY_WORKERS", "4").parse::<usize>()?.max(1);
-    let mut recycling = Recycling::new()?;
+    let mut recycling = Recycling::default();
     loop {
         tokio::select! {
             _=stop.changed()=>break,
@@ -655,7 +658,7 @@ pub async fn supervise(app: App) -> Result<()> {
         sqlx::query("WITH ready AS (SELECT DISTINCT ON (session) id,session FROM runs w WHERE status='waiting' AND NOT EXISTS(SELECT 1 FROM runs active WHERE active.session=w.session AND active.status IN ('queued','working','interrupted','stopping','continuing')) ORDER BY session,created,id) UPDATE runs r SET status='queued' FROM ready WHERE r.id=ready.id").execute(&app.db).await?;
         // New runs stay queued while a worn harness drains, and start in the restarted one
         let draining = recycling.check(&app).await;
-        while !draining && tasks.len() < parallel {
+        while !draining && tasks.len() < config::get().runtime.workers {
             let token = secret();
             let row=sqlx::query("WITH picked AS (SELECT id,status FROM runs WHERE status IN ('queued','interrupted') ORDER BY created LIMIT 1 FOR UPDATE SKIP LOCKED) UPDATE runs r SET status='working',instructions=(SELECT a.instructions FROM agents a JOIN sessions s ON s.agent=a.id WHERE s.id=r.session),token_digest=$1,started=coalesce(started,now()),updated=now() FROM picked p WHERE r.id=p.id RETURNING r.id,p.status").bind(digest(&token)).fetch_optional(&app.db).await?;
             let Some(row) = row else { break };
@@ -722,7 +725,7 @@ async fn drive(app: &App, rid: &str, token: &str, resuming: bool) -> Result<()> 
     );
     env.extend(routing::worker_env(app, &git, &repos).await?);
     env.extend([
-        ("RALLY_URL".into(), var("RALLY_WORKER_URL", &app.base)),
+        ("RALLY_URL".into(), config::get().worker_url().into()),
         ("RALLY_TOKEN".into(), token.into()),
         ("RALLY_MISSION".into(), mid.into()),
         ("RALLY_THREAD".into(), field(&r, "thread")?.into()),

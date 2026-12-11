@@ -13,65 +13,69 @@ podman-compose -p rally run --rm --no-deps server login
 podman-compose -p rally up -d
 ```
 
-Sign in with the Codex account shared by your hosted workers. For a custom provider, configure bypass mode below and skip the login command. First startup needs access to GHCR and the PostgreSQL image on Docker Hub. Podman reuses downloaded release images on subsequent starts.
+Sign in with the Codex account shared by your hosted workers. For a custom provider, configure provider authentication below and skip the login command. First startup needs access to GHCR and the PostgreSQL image on Docker Hub. Podman reuses downloaded release images on subsequent starts.
 
-The setup script writes a private `.env` with generated database and bootstrap credentials, the host data path, and the socket location. It copies `examples/config.toml` to `.rally-data/config.toml` for you to edit before login. Open `http://localhost:8787`, create the organisation owner using the bootstrap secret, then invite other local users through Settings. The server runs one instance against its database. Check readiness with `curl --fail http://localhost:8787/health`.
+The setup script writes a private `.env` holding the generated database password and bootstrap secret, along with the host paths and network Compose needs. It also creates `config/rally.toml` for Rally's settings and `config/codex.toml` for Codex. Edit them before login. Open `http://localhost:8787`, create the organisation owner using the bootstrap secret, then invite other local users through Settings. The server runs one instance against its database. Check readiness with `curl --fail http://localhost:8787/health`.
 
-For access from other devices, point your HTTPS reverse proxy at the loopback listener. Set `RALLY_URL` to the public HTTPS origin before starting. Forward the event stream at `/events` with response buffering disabled. HTTPS enables secure cookies, PWA installation and push. The development loopback origin also works for local testing.
+For access from other devices, point your HTTPS reverse proxy at the loopback listener. Set `url` in `config/rally.toml` to the public HTTPS origin. Forward the event stream at `/events` with response buffering disabled. HTTPS enables secure cookies, PWA installation and push. The development loopback origin also works for local testing.
 
-## Deployment settings
+## Configuration
 
-The deployment Compose file reads the installation's `.env` into the server. Setup supplies the database password, bootstrap secret, mount paths, network name and local URL. Add optional settings there, then run `podman-compose -p rally up -d --force-recreate --no-deps server`. The port, database connection and mount targets are wired in `compose.yml`.
+`rally-server` reads its settings from a TOML file, `/etc/rally/rally.toml` unless you pass `--config PATH` or set `RALLY_CONFIG`. [examples/rally.toml](../examples/rally.toml) documents every setting and its default. Relative paths are relative to the file. Compose mounts the installation's `config` directory there.
 
-| Setting | Purpose |
+Rally rereads the file every few seconds. Folders, worker environment and mounts, the worker limit, harness recycling, OIDC and push settings apply to new runs and requests as soon as you save. Settings that shape the running server, such as `url`, `listen`, `data`, `[engine]`, the worker image and `[harness]` files, keep their running values until the next restart. While one differs, administrators see a yellow badge beside **Settings** naming it. An invalid file leaves the previous settings in effect and shows its error in the same place. Restart with `podman-compose -p rally restart server`. Mount the directory rather than a single file: editors and `git pull` replace files by renaming them, which a single-file bind mount never sees. Codex reads `codex.toml` only at startup, so restart after editing it.
+
+Secrets stay out of the file. The server reads these from its environment, which Compose fills from `.env`:
+
+| Variable | Purpose |
 | --- | --- |
-| `RALLY_HOST_DATA` | Absolute data directory as seen by the Podman service. The server sees this directory at `/var/lib/rally`. Both must refer to the same files. |
-| `RALLY_PODMAN_SOCKET` | Dedicated rootless socket mounted into the server. Access to it gives the server control of this user's containers and file mounts. Work containers receive only the configured mounts. |
-| `RALLY_NETWORK` | Network shared by the server and workers. Give each installation its own network, data path, database and Compose project name. Installations on the same host can reuse the published images. |
-| `RALLY_URL` | Public browser and CLI origin, including the scheme. Defaults to `http://localhost:8787`. |
-| `RALLY_RUNTIME_IMAGE` | Optional replacement worker image. Each published server supplies its matching worker by default. |
-| `RALLY_RUNTIME_MODE`, `RALLY_BUILD_DIR` | Release images use `pull` and fetch missing images. To build at startup, select `build`, mount your build context into the server, set `RALLY_BUILD_DIR` to its container path and choose your own local `RALLY_RUNTIME_IMAGE` tag. |
-| `RALLY_RUNTIME_ENV`, `RALLY_RUNTIME_MOUNTS` | Additional worker environment (JSON object) and Podman bind mounts (JSON array). Mount sources use host paths. The shared `rally-harness` container receives neither. |
-| `RALLY_ADAPTER`, `RALLY_WORKERS` | Hosted harness (`codex` or `acp`) and maximum simultaneous agent runs (default 4). |
-| `RALLY_HARNESS_RECYCLE`, `RALLY_HARNESS_DRAIN` | Runs and prompts the shared Codex process serves before it restarts at the next moment nothing is using it (default 100). After twice that, new runs wait for in-flight ones for up to the drain period in seconds (default 120), then Codex restarts anyway and the interrupted runs resume. |
 | `DATABASE_URL` | An existing PostgreSQL database. With an external database run `podman-compose -p rally up -d --no-deps server`. The database role needs permission to create and update tables in this database. The Compose file still requires its DB password variable for interpolation. |
+| `RALLY_BOOTSTRAP_SECRET` | Code for creating the organisation owner. |
+| `RALLY_OIDC_CLIENT_SECRET` | Secret of a confidential OIDC client. |
+| `RALLY_VAPID_PRIVATE` | Private VAPID key for push notifications. |
+
+Worker and provider secrets belong in dotenv files named by `runtime.env_file` and `harness.env_file`. Compose also reads these from `.env`:
+
+| Variable | Purpose |
+| --- | --- |
+| `RALLY_HOST_DATA` | Absolute host data directory, mounted at `/var/lib/rally`. Setup copies it to `engine.data`, which must name the same directory as the Podman service sees it. |
+| `RALLY_PODMAN_SOCKET` | Dedicated rootless socket mounted into the server. Access to it gives the server control of this user's containers and file mounts. Work containers receive only the configured mounts. |
+| `RALLY_NETWORK` | Network shared by the server and workers, matching `engine.network`. Give each installation its own network, data path, database and Compose project name. Installations on the same host can reuse the published images. |
 | `RALLY_LISTEN` | Host interface and port to publish, default `127.0.0.1:8787`. |
 
-The release server image includes the web app and the pinned embedding model. Workers need access to Rally and your configured model provider. The server needs network access to Git remotes. For a same-network forge, an organisation routing rule can explicitly select an HTTP destination. Users configure their forge accounts in Settings under **Git connections**. For a private CA, put its PEM bundle under the host data directory and set `RALLY_GIT_CA_FILE` to its server-visible path, for example `/var/lib/rally/forge-ca.pem`, before starting the server. [Hosted Git configuration](git-connections.md#using-an-internal-http-forge)
+The release server image names its matching worker, so `runtime.image` and `runtime.mode` need no setting. To add system tools, see [Customise the worker](agents.md). Set `runtime.mounts`, `runtime.env` and `runtime.env_file` for bind mounts and environment shared by every agent and routine. Mount sources are paths as the Podman service sees them. The shared `rally-harness` container receives neither. `harness.adapter` selects the hosted harness (`codex` or `acp`) and `runtime.workers` the maximum simultaneous agent runs.
+
+The release server image includes the web app and the pinned embedding model. Workers need access to Rally and your configured model provider. The server needs network access to Git remotes. For a same-network forge, an organisation routing rule can explicitly select an HTTP destination. Users configure their forge accounts in Settings under **Git connections**. For a private CA, put its PEM bundle in the config directory and set `git.ca_file`, for example `ca_file = "forge-ca.pem"`. [Hosted Git configuration](git-connections.md#using-an-internal-http-forge)
 
 ## Codex configuration and login
 
-Every installation supplies a Codex TOML path. With the server binary use `--codex-config /path/to/config.toml`. With Compose, `RALLY_CODEX_CONFIG` in `.env` selects a readable file on the **host**. Compose mounts that file read-only at `/etc/rally/config.toml` inside the server container for both login and startup. Recreate the server after editing or selecting a different file.
-
-If an older checkout reports `statfs /etc/rally/config.toml: no such file or directory`, run `sh scripts/setup-compose.sh` from the repository root. For an existing `.env` missing the key, setup adds the absolute path to `.rally-data/config.toml` and preserves the other settings. If the key is already present, check its value directly in `.env` and select an existing host file. A required-variable check detects an empty or missing setting. Podman checks the filesystem when mounting the selected file.
-
-Choose one provider identity for the installation.
+`harness.config` names the Codex TOML every run uses, `config/codex.toml` in a Compose installation. Choose one provider identity for the installation with `harness.auth`.
 
 | Method | Startup behaviour |
 | --- | --- |
-| Rally login | Run the login command shown above. Rally runs Codex device login in a disposable worker container and saves the resulting file privately to `$RALLY_DATA/codex/auth.json`. An interactive binary startup offers this login automatically when the default file is missing. Unattended startup reports the missing login and exits. |
-| Existing Codex login | Pass `--auth /path/to/auth.json`, or set `RALLY_CODEX_AUTH` to a path **visible to the server**. Rally reads and refreshes that file. In Compose, a file under `$RALLY_HOST_DATA/provider/auth.json` is visible at `/var/lib/rally/provider/auth.json`. The parent directory must be writable for atomic replacement. |
-| Custom provider | Set `--bypass-auth` or `RALLY_BYPASS_AUTH=true`. This takes precedence over both credential files. Select the provider in the TOML and supply any required provider variables through `RALLY_CODEX_ENV_FILE`, a dotenv file visible to the server. For example, place it under `$RALLY_HOST_DATA/provider/gateway.env` and use `/var/lib/rally/provider/gateway.env` in Compose. |
+| Rally login | The default, `auth = "managed"`. Run the login command shown above. Rally runs Codex device login in a disposable worker container and saves the resulting file privately to `codex/auth.json` in the data directory. An interactive startup offers this login automatically when the file is missing. Unattended startup reports the missing login and exits. |
+| Existing Codex login | Keep `auth = "managed"` and set `harness.credentials` to a path **visible to the server**. Rally reads and refreshes that file. In Compose, a file under `$RALLY_HOST_DATA/provider/auth.json` is visible at `/var/lib/rally/provider/auth.json`. The parent directory must be writable for atomic replacement. |
+| Custom provider | Set `auth = "provider"`, select the provider in `codex.toml` and supply any required provider variables through `harness.env_file`, a dotenv file visible to the server. |
 
-For binary deployments, run `rally-server --codex-config /path/to/config.toml login` with the same data directory, runtime image, build context and Podman settings as the server. Explicit login always writes the Rally default. Use `login status` to check the selected source. Rally supplies each new Codex process with its configuration and the selected identity. Native ChatGPT sessions receive access tokens over the harness protocol. Rally coordinates refreshes centrally. A session's native history stays in its own writable directory under `$RALLY_DATA/sessions`.
+For binary deployments, run `rally-server --config /path/to/rally.toml login` with the server's configuration. Explicit login always writes the Rally default. Use `login status` to check the selected source. Rally supplies each new Codex process with its configuration and the selected identity. Native ChatGPT sessions receive access tokens over the harness protocol. Rally coordinates refreshes centrally. A session's native history stays in its own writable directory under the data directory's `sessions`.
 
-If the provider requires interactive reauthentication, Settings shows the error under **Models**. Connect to the host and repeat the login command for the Rally-managed identity, or renew the selected external file when using `--auth`. Keep login files and provider dotenv files outside the worker image.
+If the provider requires interactive reauthentication, Settings shows the error under **Models**. Connect to the host and repeat the login command for the Rally-managed identity, or renew the file named by `harness.credentials`. Keep login files and provider dotenv files outside the worker image.
 
 ## OIDC and push
 
-Register `https://YOUR-RALLY/auth/oidc/callback` as an exact redirect URI at your identity provider. Configure `RALLY_OIDC_ISSUER`, `RALLY_OIDC_CLIENT_ID`, and, for a confidential client, `RALLY_OIDC_CLIENT_SECRET`. A successful trusted-issuer login provisions a member keyed by issuer and subject. Bootstrap the first owner using the setup screen. Add the new OIDC member to missions or groups, or grant access to all missions by choosing Admin for that account in Settings. The browser and CLI use the same provider registration.
+Register `https://YOUR-RALLY/auth/oidc/callback` as an exact redirect URI at your identity provider. Set `issuer` and `client_id` under `[oidc]` and, for a confidential client, `RALLY_OIDC_CLIENT_SECRET` in the environment. A successful trusted-issuer login provisions a member keyed by issuer and subject, and records the email address when the provider marks it verified. Bootstrap the first owner using the setup screen. Add the new OIDC member to missions or groups, or grant access to all missions by choosing Admin for that account in Settings. The browser and CLI use the same provider registration.
 
-Generate a P-256 VAPID pair with `bunx web-push generate-vapid-keys`. Store the two URL-safe base64 values in `RALLY_VAPID_PUBLIC` and `RALLY_VAPID_PRIVATE`. Keep the private value and database credentials in the operator's configuration. Set `RALLY_VAPID_CONTACT` to a reachable mailto address. Each device registers from Settings. Browsers use their own push service, so the server needs outbound HTTPS to that service.
+Generate a P-256 VAPID pair with `bunx web-push generate-vapid-keys`. Set the public value as `push.vapid_public` and the private value as `RALLY_VAPID_PRIVATE`, and set `push.contact` to a reachable mailto address. Each device registers from Settings. Browsers use their own push service, so the server needs outbound HTTPS to that service.
 
 ## Binary deployment and data
 
-On Linux, unpack the release, put both binaries alongside each other on PATH, and run `rally-server --codex-config /path/to/config.toml` with an existing `DATABASE_URL`, `RALLY_BOOTSTRAP_SECRET`, public `RALLY_URL`, absolute `RALLY_DATA` and `RALLY_HOST_DATA`, and the network and Podman socket address (`RALLY_PODMAN_URL=unix:///…`). Set `RALLY_WEB_DIR` to the unpacked `web/dist`, `RALLY_BUILD_DIR` to the unpacked `runtime`, and `RALLY_WORKER_URL` to a URL reachable from worker containers. Install Git and the Podman client on the server. Use `scripts/fetch-embeddings.sh /path/to/model` and set `RALLY_EMBEDDING_DIR` to that directory to enable local semantic search. Without that variable the server serves PostgreSQL lexical search.
+On Linux, unpack the release, put both binaries alongside each other on PATH, and write a `rally.toml` with the public `url`, an absolute `data` directory, `engine.socket` (for example `unix:///run/user/1000/podman/podman.sock`), `engine.network`, and `engine.worker_url` reachable from worker containers. Set `runtime.build` to the unpacked `runtime`. Run `rally-server --config /path/to/rally.toml` with an existing `DATABASE_URL` and `RALLY_BOOTSTRAP_SECRET`, and `RALLY_WEB_DIR` set to the unpacked `web/dist`. Install Git and the Podman client on the server. Use `scripts/fetch-embeddings.sh /path/to/model` and set `RALLY_EMBEDDING_DIR` to that directory to enable local semantic search. Without that variable the server serves PostgreSQL lexical search.
 
-For a consistent backup, gracefully stop the server, take a PostgreSQL dump including its schema, and copy the entire host data directory. Include `keys/secrets.key` from the data directory. The encrypted secrets in PostgreSQL require this key. Protect the backup, including the shared Codex login, and save operator configuration and worker build context separately. The data directory includes unpushed work and the native session state required to resume work. Restore the database and matching directory together, correct the absolute mount paths, then start Rally. Back up Git remotes separately.
+For a consistent backup, gracefully stop the server, take a PostgreSQL dump including its schema, and copy the entire host data directory. Include `keys/secrets.key` from the data directory. The encrypted secrets in PostgreSQL require this key. Protect the backup, including the shared Codex login, and save the `config` directory and worker build context separately. The data directory includes unpushed work and the native session state required to resume work. Restore the database and matching directory together, correct the absolute mount paths, then start Rally. Back up Git remotes separately.
 
 ## Upgrade a Compose installation
 
-Back up the database and data directory as described above. Extract the new release bundle to a temporary directory. Compare the new `compose.yml` with your installed copy, then replace the installed file, carrying across any custom mounts. Keep your installation directory, `.env`, Codex configuration, data and Compose project name. From the installation directory run:
+Back up the database and data directory as described above. Extract the new release bundle to a temporary directory. Compare the new `compose.yml` with your installed copy, then replace the installed file, carrying across any custom mounts. Keep your installation directory, `.env`, `config` directory, data and Compose project name. From the installation directory run:
 
 ```sh
 podman-compose -p rally pull server

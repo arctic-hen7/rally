@@ -1,10 +1,11 @@
-"""Verify host config selection with the same podman-compose resolver used at startup."""
+"""Verify installation setup with the same podman-compose resolver used at startup."""
 
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import tomllib
 
 import yaml
 
@@ -22,54 +23,33 @@ with tempfile.TemporaryDirectory(prefix="rally setup ") as tmp:
         )
 
     def compose():
-        return subprocess.run(
+        result = subprocess.run(
             ["podman-compose", "-p", "rally_setup_test", "config"],
             cwd=checkout,
             env=env,
             capture_output=True,
             text=True,
         )
+        result.check_returncode()
+        return yaml.safe_load(result.stdout)["services"]["server"]
 
     setup()
-    dotenv = checkout / ".env"
-    config = checkout / ".rally-data/config.toml"
-    assert config.read_bytes() == (checkout / "examples/config.toml").read_bytes()
-    result = compose()
-    result.check_returncode()
-    server = yaml.safe_load(result.stdout)["services"]["server"]
-    mount = next(
-        v
-        for v in server["volumes"]
-        if isinstance(v, dict) and v["source"] == str(config)
-    )
-    assert mount["read_only"] and mount["bind"]["create_host_path"] is False
-    assert server["entrypoint"] == ["rally-server", "--codex-config", mount["target"]]
+    config = checkout / "config"
+    settings = tomllib.loads((config / "rally.toml").read_text())
+    assert settings["engine"]["data"] == str(checkout / ".rally-data")
+    assert settings["harness"]["config"] == "codex.toml"
+    assert (config / "codex.toml").read_bytes() == (checkout / "examples/codex.toml").read_bytes()
+    server = compose()
+    mounts = {v.split(":")[1]: v.split(":")[0] for v in server["volumes"] if isinstance(v, str)}
+    assert (checkout / mounts["/etc/rally"]).resolve() == config.resolve()
+    assert mounts["/var/lib/rally"] == settings["engine"]["data"]
+    assert "RALLY_HOST_DATA" not in server["environment"]
 
-    legacy = "".join(
-        line
-        for line in dotenv.read_text().splitlines(True)
-        if not line.startswith("RALLY_CODEX_CONFIG=")
-    )
-    for setting in ("", "RALLY_CODEX_CONFIG=\n"):
-        dotenv.write_text(legacy + setting)
-        result = compose()
-        assert (
-            result.returncode != 0
-            and "Run sh scripts/setup-compose.sh" in result.stderr
-        )
-
-    dotenv.write_text(legacy)
-    custom = 'model = "custom"\n'
-    config.write_text(custom)
+    edited = (config / "rally.toml").read_text().replace("localhost:8787", "rally.example.test")
+    (config / "rally.toml").write_text(edited)
+    (config / "codex.toml").unlink()
+    dotenv = (checkout / ".env").read_bytes()
     setup()
-    repaired = dotenv.read_bytes()
-    assert repaired.decode().splitlines() == [
-        *legacy.splitlines(),
-        "",
-        f"RALLY_CODEX_CONFIG={config}",
-    ]
-    setup()
-    assert dotenv.read_bytes() == repaired and config.read_text() == custom
-    print(
-        "Passed fresh setup, missing and empty settings, existing config preservation, and repeat setup"
-    )
+    assert (config / "rally.toml").read_text() == edited
+    assert (config / "codex.toml").exists() and (checkout / ".env").read_bytes() == dotenv
+    print("Passed fresh setup, matching config and mounts, and repeat setup preserving edits")

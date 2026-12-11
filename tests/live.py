@@ -28,6 +28,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import rally_config
 from integration import BIN, EMAIL, OWNER, PASSWORD, ROOT, free_port, wait
 
 TURN_TIMEOUT = 300
@@ -49,25 +50,32 @@ class Live:
             if not key.startswith(("RALLY_", "CODEX_")) or key == "RALLY_LIVE_MODEL"
         }
         self.env.update(
-            RALLY_BIND=f"127.0.0.1:{port}",
-            RALLY_URL=self.url,
-            RALLY_WORKER_URL=self.url,
-            # Workers reach the server on the host through pasta's loopback forwarding
-            RALLY_NETWORK=f"pasta:-T,{port}",
-            RALLY_ENGINE="podman",
-            RALLY_RUNTIME_IMAGE="localhost/rally-runtime:live",
-            RALLY_RUNTIME_MODE="build",
-            RALLY_BUILD_DIR=str(ROOT / "runtime"),
-            RALLY_DATA=str(self.data),
-            RALLY_HOST_DATA=str(self.data),
-            RALLY_CODEX_AUTH=str(auth),
             RALLY_BOOTSTRAP_SECRET=secrets.token_hex(16),
             RALLY_WEB_DIR=str(ROOT / "web/dist"),
             DATABASE_URL=database,
         )
+        config = rally_config.write(
+            root / "rally.toml",
+            {
+                "url": self.url,
+                "listen": f"127.0.0.1:{port}",
+                "data": str(self.data),
+                # Workers reach the server on the host through pasta's loopback forwarding
+                "engine": {"network": f"pasta:-T,{port}"},
+                "runtime": {
+                    "image": "localhost/rally-runtime:live",
+                    "mode": "build",
+                    "build": str(ROOT / "runtime"),
+                },
+                "harness": {
+                    "config": str(ROOT / "examples/codex.toml"),
+                    "credentials": str(auth),
+                },
+            },
+        )
         self.log = open(root / "server.log", "ab")
         self.process = subprocess.Popen(
-            [BIN / "rally-server", "--codex-config", ROOT / "examples/config.toml"],
+            [BIN / "rally-server", "--config", config],
             cwd=ROOT,
             env=self.env,
             stdout=self.log,

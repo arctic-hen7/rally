@@ -42,7 +42,7 @@ const ROLES: &[Role] = &[
     role!("automation-manager","Automation manager", RoutineOrigin=>["routine.list","routine.preview"], RoutineDestination=>["routine.create"], Routine=>["routine.show","routine.update","routine.enable","routine.disable","routine.trigger","routine.transfer","routine.transfer-preview"], Organisation=>["hook.list","hook.show","hook.create","hook.token","hook.revoke","hook.remove"]),
     role!("secrets-manager","Secrets and connections manager", Attachment=>["secrets.list","secrets.apply"], Organisation=>["connection.list","connection.usage","connection.create","connection.update","connection.remove"]),
     role!("account-manager","Account manager", Organisation=>["inbox.list","inbox.read","inbox.settings","device.key","device.subscribe","device.unsubscribe","token.list","token.revoke"], Conversation=>["thread.seen","thread.subscribe"]),
-    role!("administrator","Organisation administrator", Organisation=>["models.settings","people.list","group.list","group.create","group.add","group.remove","topic.list","topic.create","status.list","status.create","status.update","status.remove","routing.list","routing.create","routing.update","routing.remove","account.role"]),
+    role!("administrator","Organisation administrator", Organisation=>["models.settings","server.status","people.list","group.list","group.create","group.add","group.remove","topic.list","topic.create","status.list","status.create","status.update","status.remove","routing.list","routing.create","routing.update","routing.remove","account.role"]),
 ];
 const HUMAN_ONLY: &[&str] = &[
     "loop.continue",

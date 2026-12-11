@@ -9,31 +9,30 @@ pub fn local() -> bool {
 }
 
 fn requested_local() -> bool {
-    var("RALLY_ENGINE", "podman") == "local"
+    config::get().engine.kind == config::EngineKind::Local
 }
 
 /// Refuses to start a release build that was asked to run workers without containers.
 pub fn check() -> Result<()> {
     if requested_local() && !local() {
-        bail!("RALLY_ENGINE=local is only available in development builds");
+        bail!("engine.kind = \"local\" is only available in development builds");
     }
     Ok(())
 }
 
 pub fn engine() -> Command {
-    let mut cmd = Command::new(var("RALLY_PODMAN", "podman"));
-    if let Ok(socket) = std::env::var("RALLY_PODMAN_URL") {
-        cmd.args(["--remote", "--url", &socket]);
+    let mut cmd = Command::new("podman");
+    if let Some(socket) = &config::get().engine.socket {
+        cmd.args(["--remote", "--url", socket]);
     }
     cmd
 }
 
-fn installation_label() -> Result<String> {
-    let host_data = std::env::var("RALLY_HOST_DATA")?;
-    Ok(format!(
+fn installation_label() -> String {
+    format!(
         "io.framesurge.rally.installation={}",
-        rally_teams::digest(&host_data)
-    ))
+        rally_teams::digest(&config::get().engine_data().to_string_lossy())
+    )
 }
 
 pub async fn build(app: &App) -> Result<()> {
@@ -53,7 +52,7 @@ pub async fn build(app: &App) -> Result<()> {
         "--all",
         "--quiet",
         "--filter",
-        &format!("label={}", installation_label()?),
+        &format!("label={}", installation_label()),
     ]);
     for id in output(owned).await?.lines() {
         let mut remove = engine();
@@ -69,40 +68,35 @@ pub async fn build(app: &App) -> Result<()> {
 }
 
 pub fn runtime_image() -> String {
-    var("RALLY_RUNTIME_IMAGE", "localhost/rally-runtime:local")
+    config::get().runtime.image.clone()
 }
 
 pub async fn prepare_image() -> Result<()> {
-    let image = runtime_image();
-    let mode = var("RALLY_RUNTIME_MODE", "build");
+    use config::RuntimeMode::*;
+    let settings = config::get();
+    let (image, mode) = (&settings.runtime.image, settings.runtime.mode);
     let mut cmd = engine();
-    match mode.as_str() {
-        "existing" | "pull" => {
-            let cached = engine().args(["image", "exists", &image]).status().await?;
+    match mode {
+        Existing | Pull => {
+            let cached = engine().args(["image", "exists", image]).status().await?;
             match cached.code() {
                 Some(0) => return Ok(()),
-                Some(1) if mode == "existing" => bail!("Runtime image {image} is missing locally"),
+                Some(1) if mode == Existing => bail!("Runtime image {image} is missing locally"),
                 Some(1) => {
-                    cmd.args(["pull", &image]);
+                    cmd.args(["pull", image]);
                 }
                 _ => bail!("Could not inspect Rally runtime image {image}: {cached}"),
             }
         }
-        "build" => {
-            let context = var("RALLY_BUILD_DIR", "runtime");
-            cmd.args([
-                "build",
-                "--tag",
-                &image,
-                "--file",
-                &format!("{context}/Containerfile"),
-                &context,
-            ]);
+        Build => {
+            let context = &settings.runtime.build;
+            cmd.args(["build", "--tag", image, "--file"])
+                .arg(context.join("Containerfile"))
+                .arg(context);
         }
-        _ => bail!("RALLY_RUNTIME_MODE must be build, pull or existing"),
     }
     if !cmd.status().await?.success() {
-        bail!("Failed to {mode} Rally runtime image {image}");
+        bail!("Failed to prepare Rally runtime image {image} ({mode:?})");
     }
     Ok(())
 }
@@ -146,7 +140,8 @@ pub fn command(app: &App, worker: &Worker, program: &str, args: &[&str]) -> Resu
         }
         return Ok(c);
     }
-    let host_root = PathBuf::from(std::env::var("RALLY_HOST_DATA")?);
+    let settings = config::get();
+    let host_root = settings.engine_data();
     let host_path = |p: &Path| -> Result<String> {
         let rel = p.strip_prefix(&app.root)?;
         Ok(host_root.join(rel).to_string_lossy().into_owned())
@@ -161,9 +156,9 @@ pub fn command(app: &App, worker: &Worker, program: &str, args: &[&str]) -> Resu
         "--label",
         "io.framesurge.rally.managed=true",
         "--label",
-        &installation_label()?,
+        &installation_label(),
         "--network",
-        &var("RALLY_NETWORK", "rally_default"),
+        &settings.engine.network,
     ]);
     if let Some(workspace) = worker.workspace {
         c.args([
@@ -182,9 +177,8 @@ pub fn command(app: &App, worker: &Worker, program: &str, args: &[&str]) -> Resu
                 host_root.join("tools/rally").display()
             ),
         ]);
-        let mounts: Vec<String> = serde_json::from_str(&var("RALLY_RUNTIME_MOUNTS", "[]"))?;
-        for mount in mounts {
-            c.args(["--volume", &mount]);
+        for mount in &settings.runtime.mounts {
+            c.args(["--volume", mount]);
         }
     }
     if let Some(name) = worker.name {

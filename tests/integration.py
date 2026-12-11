@@ -4,6 +4,7 @@ import base64
 import json
 import http.cookiejar
 from oidc_fixture import Issuer
+import rally_config
 from git_forge import Forge
 import git_connections
 import git_routing
@@ -54,49 +55,54 @@ class Suite:
         self.env = dict(
             os.environ,
             RALLY_URL=self.url,
-            RALLY_BIND=self.url.split("//")[1],
-            RALLY_ENGINE="local",
-            RALLY_ADAPTER="codex",
             CODEX_HOME=str(root / "home/.codex"),
             CLAUDE_CONFIG_DIR=str(root / "home/.claude"),
-            RALLY_DATA=str(root / "data"),
-            RALLY_CODEX=str(ROOT / "tests/harness.py"),
             RALLY_CONFIG_DIR=str(root / "profile"),
             RALLY_BOOTSTRAP_SECRET=secrets.token_hex(16),
             DATABASE_URL=database,
             PATH=str(BIN) + ":" + os.environ["PATH"],
-            RALLY_WORKER_URL=self.url,
             RALLY_WEB_DIR=str(ROOT / "web/dist"),
             HOME=str(root / "home"),
         )
-        self.env.pop("RALLY_TOKEN", None)
-        for key in (
-            "RALLY_CODEX_AUTH",
-            "RALLY_CODEX_CONFIG",
-            "RALLY_BYPASS_AUTH",
-            "RALLY_CODEX_ENV_FILE",
-        ):
+        for key in ("RALLY_TOKEN", "RALLY_CONFIG"):
             self.env.pop(key, None)
         self.forge = Forge(root)
-        self.env["RALLY_GIT_CA_FILE"] = str(self.forge.ca)
+        self.issuer = Issuer(root)
+        self.config = root / "config/rally.toml"
+        self.settings = {
+            "url": self.url,
+            "listen": self.url.split("//")[1],
+            "data": str(root / "data"),
+            "engine": {"kind": "local"},
+            "harness": {
+                "config": str(ROOT / "tests/provider.toml"),
+                "auth": "provider",
+                "program": str(ROOT / "tests/harness.py"),
+            },
+            "git": {"ca_file": str(self.forge.ca)},
+            "oidc": {"issuer": self.issuer.url, "client_id": "rally"},
+        }
+        self.configure()
         self.env["GIT_CONFIG_COUNT"] = "1"
         self.env["GIT_CONFIG_KEY_0"] = f"url.{root}/git/.insteadOf"
         self.env["GIT_CONFIG_VALUE_0"] = self.forge.origin + "/"
         self.env["GIT_ALLOW_PROTOCOL"] = "file:https:http:ssh:rallygit"
-        self.issuer = Issuer(root)
-        self.env.update(RALLY_OIDC_ISSUER=self.issuer.url, RALLY_OIDC_CLIENT_ID="rally")
         self.process = None
         self.token = None
         self.log = open(root / "server.log", "ab")
 
-    def server(self, auth_args=None):
+    def configure(self, path=None, **sections):
+        """Writes the server configuration, overriding keys within the given sections."""
+        settings = {
+            key: (dict(value, **sections.get(key, {})) if isinstance(value, dict) else value)
+            for key, value in self.settings.items()
+        }
+        settings.update({k: v for k, v in sections.items() if k not in settings})
+        return rally_config.write(path or self.config, settings)
+
+    def server(self, config=None):
         self.process = subprocess.Popen(
-            [
-                BIN / "rally-server",
-                "--codex-config",
-                ROOT / "tests/provider.toml",
-                *(["--bypass-auth"] if auth_args is None else auth_args),
-            ],
+            [BIN / "rally-server", "--config", config or self.config],
             env=self.env,
             stdout=self.log,
             stderr=self.log,
@@ -564,8 +570,7 @@ class Suite:
             "post", {"thread": thread, "body": body, "mentions": [self.agent]}
         )["runs"][0]
         self.stop()
-        self.env.update(RALLY_HARNESS_RECYCLE="1", RALLY_HARNESS_DRAIN="2")
-        self.server()
+        self.server(self.configure(self.root / "config/recycling.toml", harness={"recycle": 1, "drain": 2}))
         restarts = stopped()
         first = post(self.mid, "Wear out the harness")
         wait(lambda: status(first)["status"] == "done", "Run in the worn harness did not finish")
@@ -586,8 +591,6 @@ class Suite:
             assert "Continued in the same native session." in status(rid)["partial"]
         wait(lambda: status(late)["status"] == "done", "Run queued during the drain did not finish")
         self.stop()
-        for key in ("RALLY_HARNESS_RECYCLE", "RALLY_HARNESS_DRAIN"):
-            self.env.pop(key)
         self.server()
         print("Passed: harness recycling between runs, drained restarts and resumed conversations", flush=True)
 

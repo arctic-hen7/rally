@@ -22,13 +22,13 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
             }
             one(&app.db, "SELECT push_settings FROM people WHERE id=$1", &[&a.uid]).await
         }
-        "device.key"=>Ok(json!({"key":std::env::var("RALLY_VAPID_PUBLIC").ok()})),
+        "device.key"=>Ok(json!({"key":config::get().push.vapid_public})),
         "device.subscribe"=>{
             let s=&d["subscription"];
             let sub:SubscriptionInfo=serde_json::from_value(s.clone())?;
             let url=url::Url::parse(&sub.endpoint)?;
             let host=url.host_str().unwrap_or("");
-            if url.scheme()!="https" || !var("RALLY_PUSH_HOSTS","fcm.googleapis.com,updates.push.services.mozilla.com,web.push.apple.com").split(',').any(|h|host==h || host.ends_with(&format!(".{h}"))){bail!("Unsupported push service host");}
+            if url.scheme()!="https" || !config::get().push.hosts.iter().any(|h|host==h || host.ends_with(&format!(".{h}"))){bail!("Unsupported push service host");}
             sqlx::query("INSERT INTO devices VALUES($1,$2,$3) ON CONFLICT(endpoint) DO UPDATE SET person=excluded.person,subscription=excluded.subscription").bind(sub.endpoint).bind(&a.uid).bind(s).execute(&app.db).await?;
             Ok(json!({"ok":true}))
         }
@@ -51,7 +51,7 @@ pub async fn deliver(app: &App) -> Result<()> {
     for job in jobs {
         let item: SubscriptionInfo = serde_json::from_value(job.get("subscription"))?;
         let mut signer = VapidSignatureBuilder::from_base64(&key, &item)?;
-        signer.add_claim("sub", var("RALLY_VAPID_CONTACT", "mailto:admin@localhost"));
+        signer.add_claim("sub", config::get().push.contact.clone());
         let mut builder = WebPushMessageBuilder::new(&item);
         builder.set_vapid_signature(signer.build()?);
         let payload=json!({"title":"Rally","body":job.get::<String,_>("summary"),"thread":job.get::<String,_>("thread"),"run":job.get::<Option<String>,_>("run")}).to_string();

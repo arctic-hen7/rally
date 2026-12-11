@@ -9,7 +9,7 @@ export default defineConfig({
         host: '127.0.0.1',
         strictPort: true,
         proxy: {
-            '^/(api|auth|events|git|health|hooks|internal)(?:[/?]|$)': `http://${process.env.RALLY_BIND || '127.0.0.1:8788'}`,
+            '^/(api|auth|events|git|health|hooks|internal)(?:[/?]|$)': `http://127.0.0.1:${process.env.RALLY_DEV_PORT || 8788}`,
         },
     },
 });

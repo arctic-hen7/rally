@@ -1,23 +1,15 @@
 services:
     server:
         image: ghcr.io/arctic-hen7/rally:${RALLY_VERSION:?Set RALLY_VERSION to a release tag}
-        entrypoint: ["rally-server", "--codex-config", "/etc/rally/config.toml"]
+        # Secrets for the server. Settings live in config/rally.toml
         env_file: .env
         environment:
             DATABASE_URL: ${DATABASE_URL:-postgres://rally:${RALLY_DB_PASSWORD:?Run sh scripts/setup-compose.sh}@db/rally}
-            RALLY_BIND: 0.0.0.0:8787
-            RALLY_DATA: /var/lib/rally
-            RALLY_PODMAN_URL: unix:///run/rally/podman.sock
-            RALLY_WORKER_URL: http://server:8787
         ports:
             - "${RALLY_LISTEN:-127.0.0.1:8787}:8787"
         volumes:
-            - type: bind
-              source: ${RALLY_CODEX_CONFIG:?Run sh scripts/setup-compose.sh}
-              target: /etc/rally/config.toml
-              read_only: true
-              bind:
-                  create_host_path: false
+            # Mount the directory rather than the file, so saved edits reach the running server
+            - ./config:/etc/rally:ro
             - ${RALLY_HOST_DATA:?Run sh scripts/setup-compose.sh}:/var/lib/rally
             - ${RALLY_PODMAN_SOCKET:?Run sh scripts/setup-compose.sh}:/run/rally/podman.sock
         depends_on:

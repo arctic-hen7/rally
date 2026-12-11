@@ -22,7 +22,7 @@ just dev-frontend
 
 Open **http://127.0.0.1:5173** and use the code in `.rally-dev/bootstrap-secret` to create the first owner. Vite hot-reloads frontend edits. Restart `just dev-backend` when you want to rebuild Rust changes. Run CLI commands with `just dev-cli`, for example `just dev-cli whoami`. Rebuild the worker image with `just dev-image`.
 
-PostgreSQL runs in the `rally-dev-db` Podman container on `127.0.0.1:5433` and persists in a volume of the same name. Stop it with `just db-stop`. The next `just dev-backend` starts it again. Override `RALLY_DEV_DB_CONTAINER` and `RALLY_DEV_DB_PORT` to run a separate database. The backend port defaults to `8788` and can be set with `RALLY_DEV_PORT`. For a custom provider, see the [installation guide](installation.md).
+PostgreSQL runs in the `rally-dev-db` Podman container on `127.0.0.1:5433` and persists in a volume of the same name. Stop it with `just db-stop`. The next `just dev-backend` starts it again. Override `RALLY_DEV_DB_CONTAINER` and `RALLY_DEV_DB_PORT` to run a separate database. The backend port defaults to `8788` and can be set with `RALLY_DEV_PORT` before `just dev-setup`. Setup writes the server's settings to `.rally-dev/rally.toml` and its Codex configuration to `.rally-dev/codex.toml`, and never replaces either, so edit the file directly to change the port afterwards. The development server reloads most edits as you save; see the [installation guide](installation.md) for the settings and for a custom provider.
 
 ## Exercise the packaged stack
 
@@ -53,13 +53,13 @@ RALLY_TEST_BROWSER=1 python3 tests/integration.py
 
 Supply the appropriate credentials for your test database. The browser runner uses the same environment and cache as the Playwright install command. The server and CLI fixtures use a temporary home. With system Chromium, set `CHROMIUM_PATH` to the executable. Browser screenshots and failed traces are under `web/test-results/`. The integration suite creates a randomly named database and temporary workspace, runs the real binaries, then drops that database. It exercises signed OIDC, local membership, harness messages and recovery, Git divergence, two contributor identities on a disposable HTTPS forge, delegated push and takeover, silent routine dispatch, skill sync and reconnection, external hooks, search and cron/webhook routines. A deterministic protocol peer lets CI test dispatch and steering without provider credentials.
 
-The production build outputs `web/dist`, which the Rust server serves directly. The server reads `DATABASE_URL`, `RALLY_DATA`, `RALLY_BOOTSTRAP_SECRET` and optionally `RALLY_WEB_DIR`. `RALLY_ENGINE=local` executes commands directly as the server's OS user, without isolating runs from each other. Only debug builds accept it, for the offline test fixtures; a release build refuses to start with it. The deployment uses rootless Podman.
+The production build outputs `web/dist`, which the Rust server serves directly. The server reads its settings from `rally.toml` and `DATABASE_URL`, `RALLY_BOOTSTRAP_SECRET` and optionally `RALLY_WEB_DIR` from its environment. `engine.kind = "local"` executes commands directly as the server's OS user, without isolating runs from each other. Only debug builds accept it, for the offline test fixtures; a release build refuses to start with it. The deployment uses rootless Podman.
 
 ## Exercise real worker containers
 
-Run `python3 tests/compose_setup.py` on a host with podman-compose and PyYAML to check fresh setup, repair of an older `.env`, and the resolved Codex bind mount in a temporary checkout.
+Run `python3 tests/compose_setup.py` on a host with podman-compose and PyYAML to check fresh setup, the generated settings and their mounts, and repeat setup in a temporary checkout.
 
-Use a disposable installation with a separate Compose project, socket owner or dedicated Podman user, data directory, credentials, network, published port and runtime image tag. Run the commands below from the repository root. Set `RALLY_CODEX_CONFIG` to the absolute path to `tests/provider.toml` for the offline provider. Supply your disposable configuration as `test.env` and keep it out of version control. The provider override mounts an offline Responses API fixture into a separate container on the test network. It requires no model account.
+Use a disposable installation with a separate Compose project, socket owner or dedicated Podman user, data directory, credentials, network, published port and runtime image tag. Run the commands below from the repository root. Copy `tests/provider.toml` into a disposable config directory as `codex.toml`, beside a `rally.toml` written like the one `scripts/setup-compose.sh` creates, with `harness.auth = "provider"`. Supply the Compose variables, including `RALLY_HOST_CONFIG` naming that directory, as `test.env` and keep both out of version control. The provider override mounts an offline Responses API fixture into a separate container on the test network. It requires no model account.
 
 ```sh
 podman-compose --env-file test.env -p rally_test -f compose.yml -f tests/compose-provider.yml up -d --build

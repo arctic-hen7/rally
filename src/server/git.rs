@@ -66,10 +66,7 @@ async fn reconcile(app: &App, r: &Value, idle: bool) -> Result<Value> {
         status["state"] = json!("needs transfer");
         return Ok(status);
     }
-    let proxy = format!(
-        "{}/git/{mid}/{name}",
-        var("RALLY_WORKER_URL", &app.base).trim_end_matches('/')
-    );
+    let proxy = format!("{}/git/{mid}/{name}", config::get().worker_url());
     tokio::fs::create_dir_all(&root).await?;
     let run = |args: Vec<String>| {
         let root = root.clone();

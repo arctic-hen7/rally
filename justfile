@@ -1,17 +1,11 @@
-dev_port := env("RALLY_DEV_PORT", "8788")
+export RALLY_DEV_PORT := env("RALLY_DEV_PORT", "8788")
 export RALLY_DATA := justfile_directory() / ".rally-dev"
-export RALLY_HOST_DATA := RALLY_DATA
-export RALLY_CODEX_CONFIG := env("RALLY_CODEX_CONFIG", RALLY_DATA / "config.toml")
+# The server's configuration, which `just dev-setup` creates
+export RALLY_CONFIG := RALLY_DATA / "rally.toml"
 export RALLY_DEV_DB_CONTAINER := env("RALLY_DEV_DB_CONTAINER", "rally-dev-db")
 export RALLY_DEV_DB_PORT := env("RALLY_DEV_DB_PORT", "5433")
 export DATABASE_URL := "postgresql://rally:rally@127.0.0.1:" + RALLY_DEV_DB_PORT + "/rally_dev"
-export RALLY_URL := "http://127.0.0.1:5173"
-export RALLY_BIND := "127.0.0.1:" + dev_port
-export RALLY_NETWORK := "pasta:-T," + dev_port # Allows workers to call back to the outside-Podman server
-export RALLY_WORKER_URL := "http://" + RALLY_BIND
-export RALLY_ENGINE := "podman"
 export RALLY_RUNTIME_IMAGE := "localhost/rally-runtime:dev"
-export RALLY_RUNTIME_MODE := "existing"
 export CARGO_TARGET_DIR := env("CARGO_TARGET_DIR", "target")
 
 # Start the frontend with hot reloading
@@ -25,7 +19,7 @@ dev-backend: _db
 # Run the CLI against the development server
 [positional-arguments]
 dev-cli *args:
-    RALLY_URL="http://$RALLY_BIND" cargo run --bin rally -- "$@"
+    RALLY_URL="http://127.0.0.1:$RALLY_DEV_PORT" cargo run --bin rally -- "$@"
 
 # Prepare the database, web dependencies and worker login
 dev-setup: _db
@@ -33,13 +27,32 @@ dev-setup: _db
     set -eu
     umask 077
     mkdir -p "$RALLY_DATA/codex"
-    if [[ ! -e "$RALLY_DATA/config.toml" ]]; then cp examples/config.toml "$RALLY_DATA/config.toml"; fi
+    if [[ ! -e "$RALLY_DATA/codex.toml" ]]; then cp examples/codex.toml "$RALLY_DATA/codex.toml"; fi
+    if [[ ! -e "$RALLY_CONFIG" ]]; then
+        # Workers reach the server outside Podman through pasta's loopback forwarding
+        cat > "$RALLY_CONFIG" <<TOML
+    url = "http://127.0.0.1:5173"
+    listen = "127.0.0.1:$RALLY_DEV_PORT"
+    data = "."
+
+    [engine]
+    network = "pasta:-T,$RALLY_DEV_PORT"
+    worker_url = "http://127.0.0.1:$RALLY_DEV_PORT"
+
+    [runtime]
+    image = "$RALLY_RUNTIME_IMAGE"
+    mode = "existing"
+
+    [harness]
+    config = "codex.toml"
+    TOML
+    fi
     if [[ ! -s "$RALLY_DATA/bootstrap-secret" ]]; then openssl rand -hex 24 > "$RALLY_DATA/bootstrap-secret"; fi
     (cd web && bun install --frozen-lockfile)
     just dev-image
     # Build the server for Codex login
     cargo build --locked --bin rally-server
-    if [[ -z ${RALLY_CODEX_AUTH:-} && ${RALLY_BYPASS_AUTH:-false} == false && ! -e "$RALLY_DATA/codex/auth.json" ]]; then
+    if ! "$CARGO_TARGET_DIR/debug/rally-server" login status >/dev/null 2>&1; then
         "$CARGO_TARGET_DIR/debug/rally-server" login
     fi
 

@@ -23,7 +23,7 @@ podman-compose -p rally run --rm --no-deps server login
 podman-compose -p rally up -d
 ```
 
-Follow the Codex device-login prompt. Open **http://localhost:8787** and use `RALLY_BOOTSTRAP_SECRET` from the generated `.env` to create your owner account. The bundle selects matching server and worker images. Setup creates your editable Codex configuration at `.rally-data/config.toml`.
+Follow the Codex device-login prompt. Open **http://localhost:8787** and use `RALLY_BOOTSTRAP_SECRET` from the generated `.env` to create your owner account. The bundle selects matching server and worker images. Setup creates Rally's settings in `config/rally.toml` and your editable Codex configuration in `config/codex.toml`.
 
 The deployment template lives in [examples/compose.yml](examples/compose.yml). For a custom model provider, HTTPS access, updates, or unreleased edge builds from `main`, see the [installation guide](docs/installation.md). Contributors can build and test unreleased changes with the [source checkout](docs/development.md).
 

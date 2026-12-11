@@ -322,7 +322,7 @@ async fn run(app: &App, jid: &str, token: &str) -> Result<(&'static str, String)
     .await?;
     let mut env = super::runtime::environment()?;
     env.extend([
-        ("RALLY_URL".into(), var("RALLY_WORKER_URL", &app.base)),
+        ("RALLY_URL".into(), config::get().worker_url().into()),
         ("RALLY_TOKEN".into(), token.into()),
         (
             "RALLY_EVENT".into(),

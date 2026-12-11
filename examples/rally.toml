@@ -1,0 +1,93 @@
+# Rally server configuration. Every setting is optional and shows its default unless marked
+# otherwise. Relative paths are relative to this file. Secrets never belong here: the server
+# reads DATABASE_URL, RALLY_BOOTSTRAP_SECRET, RALLY_OIDC_CLIENT_SECRET and RALLY_VAPID_PRIVATE
+# from its environment, and the env_file settings below name files holding the rest.
+#
+# Rally rereads this file every few seconds. Settings marked "restart" keep their running
+# values until the server restarts, and Settings shows a badge until it does. Everything else
+# applies to new runs and requests as soon as you save.
+
+# Public browser and CLI origin, including the scheme (restart).
+url = "http://localhost:8787"
+# Address the server listens on (restart).
+listen = "127.0.0.1:8787"
+# Data directory holding workspaces, sessions and keys (restart).
+data = "data"
+
+# The Podman engine that runs workers (restart).
+[engine]
+# "podman", or "local" to run workers as unisolated host processes in development builds.
+kind = "podman"
+# Podman service URL. Omit to run the local podman CLI.
+# socket = "unix:///run/rally/podman.sock"
+# The data directory as the engine resolves bind mounts, when it differs from `data`.
+# data = "/home/rally/rally/.rally-data"
+# Network shared by the server and workers.
+network = "rally_default"
+# How workers reach the server, when it differs from `url`.
+# worker_url = "http://server:8787"
+
+[runtime]
+# Worker image. Published server images default to their matching worker (restart).
+# image = "ghcr.io/arctic-hen7/rally-runtime:edge"
+# "pull" fetches a missing image, "build" builds it from `build`, "existing" requires it
+# locally. Published server images default to "pull" (restart).
+# mode = "build"
+# Build context containing the worker Containerfile (restart).
+build = "/opt/rally/runtime"
+# Maximum simultaneous agent runs.
+workers = 4
+# Podman bind mounts for every agent and routine worker, with sources as the engine sees
+# them. Everyone who can run agents or author routines can use these.
+mounts = []
+# Environment for every worker. Put secrets in env_file instead.
+env = {}
+# Worker environment holding secrets, in dotenv format.
+# env_file = "worker.env"
+
+[harness]
+# Codex TOML configuration shared by every run (restart).
+config = "codex.toml"
+# "codex" or "acp" (restart).
+adapter = "codex"
+# "managed" lends a Codex login from `rally-server login` to runs. "provider" lets the model
+# provider configured in `config` authenticate on its own (restart).
+auth = "managed"
+# A managed login's credential file, instead of the one `rally-server login` saves (restart).
+# credentials = "/run/secrets/codex-auth.json"
+# Provider environment holding secrets, in dotenv format (restart).
+# env_file = "provider.env"
+# Runs and prompts the shared Codex process serves before it restarts once idle. After twice
+# that, new runs wait up to `drain` seconds for in-flight ones, then it restarts anyway and the
+# interrupted runs resume.
+recycle = 100
+drain = 120
+
+[git]
+# PEM bundle trusted for hosted Git, such as a private forge's CA (restart).
+# ca_file = "forge-ca.pem"
+
+# Single sign-on. Set RALLY_OIDC_CLIENT_SECRET in the environment for a confidential client.
+# [oidc]
+# issuer = "https://id.example.org/application/o/rally/"
+# client_id = "rally"
+
+[push]
+# VAPID public key for background notifications. Set RALLY_VAPID_PRIVATE in the environment.
+# vapid_public = "BExample"
+contact = "mailto:admin@localhost"
+# Push services devices may subscribe through.
+hosts = ["fcm.googleapis.com", "updates.push.services.mozilla.com", "web.push.apple.com"]
+
+# Host directories people can attach to missions, workspaces and bot chats. Each starts private
+# to its owner, who can share it with people and groups. Paths must be absolute, the same for
+# the server and the engine, and readable by both. Agents can write to an attachment only when
+# `writable` is set and the engine's user can write the files. Removing a folder here
+# unmounts it from new runs; its attachments return if you add it back with the same name.
+# [[folders]]
+# name = "notes"
+# path = "/srv/rally-mounts/notes"
+# # The owner's email. Ownership binds to their account when they first sign in, so later
+# # changes to their email keep it. Editing this transfers the folder.
+# owner = "sam@example.org"
+# writable = true

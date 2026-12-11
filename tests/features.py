@@ -262,8 +262,9 @@ def trigger_contract(s):
 
 def provider_contract(s, binary, root):
     s.stop()
-    opts = ["--codex-config", str(root / "tests/provider.toml")]
-    default = pathlib.Path(s.env["RALLY_DATA"]) / "codex/auth.json"
+    managed = s.configure(s.root / "config/managed.toml", harness={"auth": "managed"})
+    opts = ["--config", str(managed)]
+    default = s.root / "data/codex/auth.json"
 
     def command(args, env=None):
         return subprocess.run(
@@ -275,22 +276,33 @@ def provider_contract(s, binary, root):
             timeout=10,
         )
 
-    assert command([]).returncode != 0
+    missing = command([])
+    assert missing.returncode != 0 and "/etc/rally/rally.toml" in missing.stderr
+    s.config.with_name("typo.toml").write_text(s.config.read_text() + "\n[runtime]\nworker = 2\n")
+    typo = command(["--config", str(s.config.with_name("typo.toml"))]).stderr
+    assert "unknown field `worker`" in typo, typo
     assert "Missing Codex login" in command(opts).stderr
-    assert (
-        "Read Codex credentials"
-        in command([*opts, "--auth", str(s.root / "absent")]).stderr
+    absent = s.configure(
+        s.root / "config/absent.toml",
+        harness={"auth": "managed", "credentials": str(s.root / "absent")},
     )
+    assert "Read Codex credentials" in command(["--config", str(absent)]).stderr
     fake = s.root / "codex-login"
     fake.write_text(
         '#!/bin/sh\nset -eu\nprintf \'%s\' \'{"OPENAI_API_KEY":"fixture-key"}\' > "$CODEX_HOME/auth.json"\n'
     )
     fake.chmod(0o700)
-    loginenv = dict(s.env, RALLY_CODEX=str(fake))
+    login = s.configure(
+        s.root / "config/login.toml", harness={"auth": "managed", "program": str(fake)}
+    )
     primary, terminal = pty.openpty()
     try:
         proc = subprocess.Popen(
-            [binary, *opts], env=loginenv, stdin=terminal, stdout=s.log, stderr=s.log
+            [binary, "--config", str(login)],
+            env=s.env,
+            stdin=terminal,
+            stdout=s.log,
+            stderr=s.log,
         )
         try:
 
@@ -313,22 +325,14 @@ def provider_contract(s, binary, root):
     finally:
         os.close(terminal)
         os.close(primary)
-    assert command([*opts, "login"], loginenv).returncode == 0
+    assert command(["--config", str(login), "login"]).returncode == 0
     assert default.stat().st_mode & 0o777 == 0o600
     assert command([*opts, "login", "status"]).returncode == 0
-    assert (
-        command(
-            [
-                *opts,
-                "--auth",
-                str(s.root / "absent"),
-                "--bypass-auth",
-                "login",
-                "status",
-            ]
-        ).returncode
-        == 0
+    bypass = s.configure(
+        s.root / "config/bypass.toml",
+        harness={"auth": "provider", "credentials": str(s.root / "absent")},
     )
+    assert command(["--config", str(bypass), "login", "status"]).returncode == 0
 
     class Refresh(http.server.BaseHTTPRequestHandler):
         requests = 0
@@ -369,7 +373,12 @@ def provider_contract(s, binary, root):
                 }
             )
         )
-        s.server(["--auth", str(source)])
+        s.server(
+            s.configure(
+                s.root / "config/selected.toml",
+                harness={"auth": "managed", "credentials": str(source)},
+            )
+        )
         assert s.req("models.settings")["provider"]["mode"] == "managed"
 
         def dispatch(i):
@@ -422,6 +431,6 @@ def provider_contract(s, binary, root):
     s.stop()
     s.server()
     print(
-        "Passed: mandatory configuration, missing-login errors, private login extraction, bypass precedence, native handoff and concurrent refresh against the selected authority",
+        "Passed: mandatory and strict configuration, missing-login errors, private login extraction, bypass precedence, native handoff and concurrent refresh against the selected authority",
         flush=True,
     )

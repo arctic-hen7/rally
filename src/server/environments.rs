@@ -69,7 +69,7 @@ pub fn register(
         .unwrap()
         .insert(digest.clone(), environment.clone());
     // Plain WebSockets suffice: the capability travels only between Rally and its harness
-    let base = var("RALLY_WORKER_URL", &app.base).replacen("http", "ws", 1);
+    let base = config::get().worker_url().replacen("http", "ws", 1);
     Registration {
         registry: app.environments.clone(),
         id: format!("{run}:{}", &digest[..8]),

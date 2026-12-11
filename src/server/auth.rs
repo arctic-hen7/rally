@@ -98,10 +98,7 @@ pub async fn endpoint(
             let ready: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM people)")
                 .fetch_one(&app.db)
                 .await?;
-            Ok(
-                Json(json!({"setup":!ready,"oidc":!var("RALLY_OIDC_ISSUER","").is_empty()}))
-                    .into_response(),
-            )
+            Ok(Json(json!({"setup":!ready,"oidc":config::get().oidc.is_some()})).into_response())
         }
         "bootstrap" | "register" => {
             let email = field(&data, "email")?.trim().to_lowercase();
@@ -194,8 +191,15 @@ pub async fn endpoint(
     }
 }
 
+fn oidc() -> Result<config::Oidc> {
+    config::get()
+        .oidc
+        .clone()
+        .ok_or_else(|| anyhow::anyhow!("Single sign-on is not configured"))
+}
+
 async fn discovery(app: &App) -> Result<Value> {
-    let issuer = std::env::var("RALLY_OIDC_ISSUER")?;
+    let issuer = oidc()?.issuer;
     let doc: Value = app
         .http
         .get(format!(
@@ -239,7 +243,7 @@ pub async fn oidc_start(
     }
     let mut url = url::Url::parse(field(&doc, "authorization_endpoint")?)?;
     url.query_pairs_mut().extend_pairs([
-        ("client_id", std::env::var("RALLY_OIDC_CLIENT_ID")?),
+        ("client_id", oidc()?.client_id),
         ("redirect_uri", format!("{}/auth/oidc/callback", app.base)),
         ("scope", "openid profile email".into()),
         ("response_type", "code".into()),
@@ -273,7 +277,7 @@ pub async fn oidc_callback(
     .fetch_one(&app.db)
     .await?;
     let doc = discovery(&app).await?;
-    let client = std::env::var("RALLY_OIDC_CLIENT_ID")?;
+    let client = oidc()?.client_id;
     let mut request = app.http.post(field(&doc, "token_endpoint")?);
     let mut form = vec![
         ("code", q.get("code").cloned().unwrap_or_default()),

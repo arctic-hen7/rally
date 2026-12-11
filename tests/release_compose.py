@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory() as tmp:
     install = Path(tmp) / "rally"
     subprocess.run(["sh", "scripts/setup-compose.sh"], cwd=install, env=env, check=True)
     with (install / ".env").open("a") as settings:
-        settings.write("RALLY_WORKERS=7\n")
+        settings.write("RALLY_OIDC_CLIENT_SECRET=fixture-secret\n")
     output = subprocess.check_output(
         ["docker", "compose", "-p", "rally_release_test", "config", "--format", "json"],
         cwd=install,
@@ -37,7 +37,10 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "build" not in server
     assert "/opt/rally/runtime" not in json.dumps(server["volumes"])
     assert not (install / "runtime").exists()
-    assert server["environment"]["RALLY_HOST_DATA"] == str(install / ".rally-data")
-    assert str(server["environment"]["RALLY_WORKERS"]) == "7"
+    mounts = {v["target"]: v["source"] for v in server["volumes"]}
+    assert mounts["/etc/rally"] == str(install / "config")
+    assert mounts["/var/lib/rally"] == str(install / ".rally-data")
+    assert (install / "config/rally.toml").exists() and (install / "config/codex.toml").exists()
+    assert server["environment"]["RALLY_OIDC_CLIENT_SECRET"] == "fixture-secret"
     assert services["db"]["image"] == "docker.io/library/postgres:17-alpine"
-    print("Passed version-pinned source-free installation with optional server settings")
+    print("Passed version-pinned source-free installation with its config directory and secrets")

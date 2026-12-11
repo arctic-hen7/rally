@@ -25,7 +25,7 @@ pub fn client() -> Result<reqwest::Client> {
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(300));
-    if let Some(path) = std::env::var_os("RALLY_GIT_CA_FILE").filter(|s| !s.is_empty()) {
+    if let Some(path) = &config::get().git.ca_file {
         for cert in reqwest::Certificate::from_pem_bundle(&std::fs::read(path)?)? {
             builder = builder.add_root_certificate(cert);
         }
@@ -90,10 +90,7 @@ impl Lease {
             Scope::Run { mission, .. } => mission.as_str(),
             Scope::Source { .. } => "source",
         };
-        let base = format!(
-            "{}/git/{key}",
-            var("RALLY_WORKER_URL", &app.base).trim_end_matches('/')
-        );
+        let base = format!("{}/git/{key}", config::get().worker_url());
         let token = rally_teams::secret();
         let digest = rally_teams::digest(&token);
         app.git_grants.lock().unwrap().insert(digest.clone(), scope);

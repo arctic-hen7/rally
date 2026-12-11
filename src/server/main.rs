@@ -2,6 +2,7 @@ mod access;
 mod auth;
 mod catalog;
 mod chat;
+mod config;
 mod connections;
 mod conversations;
 mod dictation;
@@ -104,10 +105,6 @@ impl IntoResponse for Error {
 }
 
 pub type ApiResult = std::result::Result<Response, Error>;
-
-pub fn var(key: &str, default: &str) -> String {
-    std::env::var(key).unwrap_or_else(|_| default.to_string())
-}
 
 /// Atomically replaces `path` with `bytes`, readable only by this user.
 pub fn write_private(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
@@ -225,6 +222,10 @@ async fn rpc(
         s if s.starts_with("routing.") => routing::call(&app, &a, s, &data).await?,
         s if s.starts_with("connection.") => connections::call(&app, &a, s, &data).await?,
         "models.list" => app.models.read().unwrap().clone(),
+        "server.status" => {
+            admin(&a)?;
+            config::status()
+        }
         "models.settings" => {
             admin(&a)?;
             let budget = data
@@ -333,7 +334,8 @@ pub async fn serve(harness: Arc<harness::Installed>) -> Result<()> {
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    let root = PathBuf::from(var("RALLY_DATA", "./data"));
+    let settings = config::get();
+    let root = settings.data.clone();
     tokio::fs::create_dir_all(&root).await?;
     let (shutdown_tx, shutdown) = watch::channel(false);
     let model = std::env::var("RALLY_EMBEDDING_DIR")
@@ -355,9 +357,7 @@ pub async fn serve(harness: Arc<harness::Installed>) -> Result<()> {
         db,
         http: reqwest::Client::new(),
         root: root.canonicalize()?,
-        base: var("RALLY_URL", "http://localhost:8787")
-            .trim_end_matches('/')
-            .to_string(),
+        base: settings.url.clone(),
         events: broadcast::channel(512).0,
         shutdown,
         git_grants: Default::default(),
@@ -371,7 +371,8 @@ pub async fn serve(harness: Arc<harness::Installed>) -> Result<()> {
         environments: Default::default(),
     };
     voice::recover(&app).await?;
-    let assets = PathBuf::from(var("RALLY_WEB_DIR", "web/dist"));
+    let assets =
+        PathBuf::from(std::env::var("RALLY_WEB_DIR").unwrap_or_else(|_| "web/dist".into()));
     let router = Router::new()
         .route("/health", get(|| async { "ok" }))
         .route("/auth/{op}", post(auth::endpoint))
@@ -398,12 +399,13 @@ pub async fn serve(harness: Arc<harness::Installed>) -> Result<()> {
         )
         .layer(DefaultBodyLimit::max(2 * 1024 * 1024))
         .with_state(app.clone());
-    let address = var("RALLY_BIND", "127.0.0.1:8787");
-    let listener = tokio::net::TcpListener::bind(&address).await?;
+    let address = &settings.listen;
+    let listener = tokio::net::TcpListener::bind(address).await?;
     engine::build(&app).await?;
     let worker = tokio::spawn(runtime::supervise(app.clone()));
     let maintenance = tokio::spawn(routines::maintenance(app.clone()));
     let catalogue = tokio::spawn(runtime::catalogue(app.clone()));
+    let watcher = tokio::spawn(config::watch(app.clone()));
     println!("Rally listening on {address}");
     axum::serve(listener, router)
         .with_graceful_shutdown(async move {
@@ -417,5 +419,6 @@ pub async fn serve(harness: Arc<harness::Installed>) -> Result<()> {
     worker.await??;
     maintenance.await??;
     catalogue.await??;
+    watcher.await??;
     Ok(())
 }

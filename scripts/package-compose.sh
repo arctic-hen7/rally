@@ -19,7 +19,7 @@ bundle=$scratch/rally
 mkdir -p "$bundle/scripts" "$bundle/examples"
 sed "s|^        image: ghcr.io/arctic-hen7/rally:.*|        image: $image:$version|" examples/compose.yml > "$bundle/compose.yml"
 cp scripts/setup-compose.sh "$bundle/scripts/"
-cp examples/config.toml "$bundle/examples/"
+cp examples/rally.toml examples/codex.toml "$bundle/examples/"
 cp docs/installation.md "$bundle/INSTALL.md"
 cp LICENSE-* "$bundle/"
 archive=rally-compose.tar.gz

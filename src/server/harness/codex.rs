@@ -8,15 +8,9 @@ use tempfile::TempDir;
 #[derive(Parser)]
 #[command(name = "rally-server", version)]
 struct Options {
-    /// Operator-owned Codex TOML configuration.
-    #[arg(long, env = "RALLY_CODEX_CONFIG")]
-    codex_config: PathBuf,
-    /// Use the given credential file as the installation identity.
-    #[arg(long)]
-    auth: Option<PathBuf>,
-    /// Let the configured provider supply its own authentication.
-    #[arg(long, env = "RALLY_BYPASS_AUTH")]
-    bypass_auth: bool,
+    /// Rally's TOML configuration.
+    #[arg(long, env = "RALLY_CONFIG", default_value = "/etc/rally/rally.toml")]
+    config: PathBuf,
     #[command(subcommand)]
     action: Option<Action>,
 }
@@ -71,14 +65,15 @@ async fn login(root: &Path, config: &str, dest: &Path) -> Result<()> {
     let stage = TempDir::new_in(root)?;
     write_private(&stage.path().join("config.toml"), config.as_bytes())?;
     let mut cmd = if engine::local() {
-        let mut cmd = tokio::process::Command::new(var("RALLY_CODEX", "codex"));
+        let mut cmd = tokio::process::Command::new(&config::get().harness.program);
         cmd.env("CODEX_HOME", stage.path());
         cmd
     } else {
         engine::prepare_image().await?;
         let mut cmd = engine::engine();
-        let host =
-            PathBuf::from(std::env::var("RALLY_HOST_DATA")?).join(stage.path().strip_prefix(root)?);
+        let host = config::get()
+            .engine_data()
+            .join(stage.path().strip_prefix(root)?);
         cmd.args([
             "run",
             "--rm",
@@ -115,25 +110,23 @@ async fn login(root: &Path, config: &str, dest: &Path) -> Result<()> {
 
 pub async fn start() -> Result<()> {
     let options = Options::parse();
-    let config = fs::read_to_string(&options.codex_config)
-        .with_context(|| format!("Read Codex config {}", options.codex_config.display()))?;
+    config::init(&options.config)?;
+    let settings = config::get();
+    let harness = &settings.harness;
+    let config = fs::read_to_string(&harness.config)
+        .with_context(|| format!("Read Codex config {}", harness.config.display()))?;
     config
         .parse::<toml::Table>()
         .context("Invalid Codex configuration")?;
-    let root = PathBuf::from(var("RALLY_DATA", "./data"));
-    fs::create_dir_all(&root)?;
-    let root = root.canonicalize()?;
+    fs::create_dir_all(&settings.data)?;
+    let root = settings.data.canonicalize()?;
     let default = root.join("codex/auth.json");
-    let supplied = options.auth.or_else(|| {
-        std::env::var_os("RALLY_CODEX_AUTH")
-            .filter(|p| !p.is_empty())
-            .map(PathBuf::from)
-    });
-    let explicit = supplied.as_ref();
+    let explicit = harness.credentials.as_ref();
     let path = explicit.unwrap_or(&default);
+    let provider = harness.auth == config::Auth::Provider;
     if let Some(Action::Login { action }) = options.action {
         if action.is_some() {
-            if options.bypass_auth {
+            if provider {
                 println!("Provider-managed authentication");
             } else {
                 read_auth(path)?;
@@ -143,13 +136,13 @@ pub async fn start() -> Result<()> {
         }
         return login(&root, &config, &default).await;
     }
-    let source = if options.bypass_auth {
+    let source = if provider {
         None
     } else {
         if explicit.is_none() && !default.exists() {
             if !std::io::stdin().is_terminal() {
                 bail!(
-                    "Missing Codex login. Run rally-server --codex-config PATH login, supply --auth PATH, or use --bypass-auth"
+                    "Missing Codex login. Run rally-server login, set harness.credentials, or set harness.auth = \"provider\""
                 );
             }
             login(&root, &config, &default).await?;
@@ -157,7 +150,7 @@ pub async fn start() -> Result<()> {
         read_auth(path)?;
         Some(path.clone())
     };
-    let env = match std::env::var_os("RALLY_CODEX_ENV_FILE").filter(|v| !v.is_empty()) {
+    let env = match &harness.env_file {
         Some(path) => dotenvy::from_path_iter(path)?.collect::<std::result::Result<Vec<_>, _>>()?,
         None => vec![],
     };
@@ -174,7 +167,7 @@ pub async fn start() -> Result<()> {
 
 impl Codex {
     fn adapter(&self) -> Protocol {
-        if var("RALLY_ADAPTER", "codex") == "acp" {
+        if config::get().harness.adapter == config::Adapter::Acp {
             Protocol::Acp
         } else {
             Protocol::AppServer
@@ -255,7 +248,7 @@ impl Harness for Codex {
     fn status(&self) -> Value {
         json!({"mode":if self.source.is_some(){"managed"}else{"provider"},"error":self.error.lock().unwrap().clone()})
     }
-    fn prepare(self: &Arc<Self>, app: &App, home: &Path, protocol: Protocol) -> Result<Lease> {
+    fn prepare(self: &Arc<Self>, _app: &App, home: &Path, protocol: Protocol) -> Result<Lease> {
         fs::create_dir_all(home)?;
         write_private(&home.join("config.toml"), self.config.as_bytes())?;
         let cache = home.join("auth.json");
@@ -276,10 +269,7 @@ impl Harness for Codex {
                 tokens.insert("refresh_token".into(), json!(ticket));
                 env.push((
                     "CODEX_REFRESH_TOKEN_URL_OVERRIDE".into(),
-                    format!(
-                        "{}/internal/codex/refresh",
-                        var("RALLY_WORKER_URL", &app.base)
-                    ),
+                    format!("{}/internal/codex/refresh", config::get().worker_url()),
                 ));
             }
             if protocol == Protocol::AppServer && auth["tokens"]["account_id"].is_string() {
@@ -312,12 +302,12 @@ impl Harness for Codex {
     fn session(&self) -> Launch {
         match self.adapter() {
             Protocol::Acp => Launch {
-                program: var("RALLY_ACP", "codex-acp"),
+                program: config::get().harness.acp_program.clone(),
                 args: vec![],
                 protocol: Protocol::Acp,
             },
             _ => Launch {
-                program: var("RALLY_CODEX", "codex"),
+                program: config::get().harness.program.clone(),
                 // The login's ChatGPT plugins and apps belong to its owner, not to Rally's agents.
                 // Conversations stay subscribed between runs; a released prompt unloads at once.
                 args: [
@@ -339,7 +329,7 @@ impl Harness for Codex {
     }
     fn environment(&self) -> Option<Launch> {
         (self.adapter() == Protocol::AppServer).then(|| Launch {
-            program: var("RALLY_CODEX", "codex"),
+            program: config::get().harness.program.clone(),
             args: ["exec-server", "--listen", "stdio"]
                 .map(String::from)
                 .into(),
@@ -358,7 +348,7 @@ impl Harness for Codex {
             prompt,
         ];
         Launch {
-            program: var("RALLY_CODEX", "codex"),
+            program: config::get().harness.program.clone(),
             args: args.map(String::from).into(),
             protocol: Protocol::Output,
         }

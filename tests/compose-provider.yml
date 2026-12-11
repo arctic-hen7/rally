@@ -7,6 +7,3 @@ services:
         networks:
             default:
                 aliases: [rally-it-provider]
-    server:
-        environment:
-            RALLY_BYPASS_AUTH: "true"
