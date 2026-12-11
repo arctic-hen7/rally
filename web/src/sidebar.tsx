@@ -16,6 +16,8 @@ import { Avatar, Brand, StatusDot } from './components/identity';
 import { MissionNav, type ThreadSummary } from './mission-nav';
 import { kindOf, type Kind, type Place } from './place';
 import { pagePath, placePath, threadPath } from './route';
+import { ServerBadge, serverNotice } from './settings';
+import type { Data } from './api';
 
 const navigation = [
     ['Inbox', Inbox],
@@ -36,6 +38,7 @@ type SidebarProps = {
     page: string;
     userName: string;
     unread: number;
+    server?: Data | null;
     open: boolean;
     newMission: (topic?: string, kind?: Kind) => void;
     search: () => void;
@@ -97,6 +100,7 @@ export function Sidebar({
     page,
     userName,
     unread,
+    server,
     open,
     newMission,
     search,
@@ -267,7 +271,8 @@ export function Sidebar({
                 >
                     <Avatar small name={userName} />
                     <b className="truncate font-medium">{userName}</b>
-                    <Settings className="ml-auto size-4 text-muted" />
+                    <ServerBadge status={server} className="ml-auto" />
+                    <Settings className={(serverNotice(server) ? '' : 'ml-auto ') + 'size-4 text-muted'} />
                 </a>
             </aside>
         </>

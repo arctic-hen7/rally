@@ -46,7 +46,8 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
         [sidebar, setSidebar] = useState(false),
         [search, setSearch] = useState(false);
     const [run, setRun] = useState(''),
-        [details, setDetails] = useState(false);
+        [details, setDetails] = useState(false),
+        [server, setServer] = useState<any>(null);
     const refresh = useCallback(() => {
         setRev((n) => n + 1);
         setTick((n) => n + 1);
@@ -83,6 +84,17 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
         return () => {
             live = false;
         };
+    }, [me, rev]);
+    // Administrators hear when the configuration file is invalid or awaits a restart
+    useEffect(() => {
+        if (!me?.owner && !me?.admin) return;
+        const check = () =>
+            api('server.status')
+                .then(setServer)
+                .catch(() => {});
+        check();
+        const timer = setInterval(check, 60_000);
+        return () => clearInterval(timer);
     }, [me, rev]);
     useEffect(() => {
         if (!me) return;
@@ -286,6 +298,7 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
                     currentMission={m}
                     revision={rev}
                     unread={all.inbox.filter((item: any) => !item.seen).length}
+                    server={server}
                     newMission={newMission}
                     search={() => setSearch(true)}
                 />
@@ -345,6 +358,7 @@ export default function App({ onDialog }: { onDialog?: (node: HTMLDialogElement 
                                 edit={openForm}
                                 act={act}
                                 revision={rev}
+                                server={server}
                                 exit={async () => {
                                     const registration = await navigator.serviceWorker?.getRegistration();
                                     const device = await registration?.pushManager?.getSubscription();

@@ -9,6 +9,29 @@ import { Avatar, StatusDot } from './components/identity';
 import { Actions, Button, CheckLabel, FieldLabel, Input, Select } from './components/controls';
 import { Page, Section, SettingRow, TopBar } from './components/layout';
 
+// What an administrator should know about the server's configuration file, if anything
+export function serverNotice(status?: Data | null) {
+    if (status?.error)
+        return `${status.path} has an error, so the previous settings remain in effect: ${status.error}`;
+    if (status?.restart?.length)
+        return `The server needs a restart to apply edited settings: ${status.restart.join(', ')}`;
+    return '';
+}
+
+// A quiet marker that reveals its notice on hover
+export function ServerBadge({ status, className = '' }: { status?: Data | null; className?: string }) {
+    const notice = serverNotice(status);
+    if (!notice) return null;
+    return (
+        <span
+            role="img"
+            aria-label={notice}
+            title={notice}
+            className={'inline-block size-2 shrink-0 rounded-full bg-warning ' + className}
+        />
+    );
+}
+
 const accountRoles = [
     { value: 'member', label: 'Member' },
     { value: 'admin', label: 'Admin' },
@@ -31,10 +54,12 @@ export function SettingsPage({
     edit,
     act,
     revision,
+    server,
     exit,
 }: {
     data: Data;
     user: Data;
+    server?: Data | null;
     edit: (form: Form) => void;
     act: (op: string, data: Data) => Promise<unknown>;
     revision: number;
@@ -77,6 +102,7 @@ export function SettingsPage({
         <>
             <TopBar>
                 <h1>Settings</h1>
+                <ServerBadge status={server} />
             </TopBar>
             <Page narrow>
                 <GitConnections revision={revision} edit={edit} />

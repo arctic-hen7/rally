@@ -92,13 +92,31 @@ class Suite:
         self.log = open(root / "server.log", "ab")
 
     def configure(self, path=None, **sections):
-        """Writes the server configuration, overriding keys within the given sections."""
-        settings = {
-            key: (dict(value, **sections.get(key, {})) if isinstance(value, dict) else value)
-            for key, value in self.settings.items()
-        }
-        settings.update({k: v for k, v in sections.items() if k not in settings})
+        """Writes the server configuration, overriding top-level keys or keys within sections."""
+        settings = dict(self.settings)
+        for key, value in sections.items():
+            settings[key] = (
+                dict(settings.get(key, {}), **value) if isinstance(value, dict) else value
+            )
         return rally_config.write(path or self.config, settings)
+
+    def configuration_reload(self):
+        """Saved edits apply while the server runs; startup settings wait for a restart."""
+        status = lambda: self.req("server.status")
+        assert status()["restart"] == [] and status()["error"] is None
+        self.configure(url="https://rally.example.test", push={"vapid_public": "BFixtureKey"})
+        wait(lambda: self.req("device.key")["key"] == "BFixtureKey", "Push settings did not reload")
+        assert status()["restart"] == ["url"]
+        assert self.req("/auth/status")["oidc"]
+        self.config.write_text(self.config.read_text() + "\n[runtime]\nworker = 2\n")
+        wait(lambda: "unknown field `worker`" in (status()["error"] or ""), "Invalid edit not reported")
+        assert self.req("device.key")["key"] == "BFixtureKey"
+        bob_status = self.req("server.status", token=self.bob, denied=True)
+        assert "Access denied" in bob_status["error"], bob_status
+        self.configure()
+        wait(lambda: status()["error"] is None and status()["restart"] == [], "Restored settings not applied")
+        assert self.req("device.key")["key"] is None
+        print("Passed: live configuration reload, restart notices and invalid edits", flush=True)
 
     def server(self, config=None):
         self.process = subprocess.Popen(
@@ -875,6 +893,7 @@ def main():
                 suite.server()
                 suite.auth()
                 suite.workspace_settings()
+                suite.configuration_reload()
                 suite.oidc()
                 suite.conversations()
                 suite.harness_recycling()
