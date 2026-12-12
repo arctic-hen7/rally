@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, type ReactNode } from 'react';
 import { Eye, EyeOff, KeyRound, LockKeyhole, Plus, X } from 'lucide-react';
 import { api } from './api';
 import {
@@ -233,11 +233,13 @@ export function ResourceAccess({
     kind,
     data,
     refresh,
+    children,
 }: {
     resource: any;
     kind: 'skill' | 'agent';
     data: any;
     refresh: () => void;
+    children?: ReactNode;
 }) {
     const [access, setAccess] = useState<any>(null),
         [principal, setPrincipal] = useState(''),
@@ -375,6 +377,7 @@ export function ResourceAccess({
                 )}
                 {error && <FieldError>{error}</FieldError>}
             </Section>
+            {children}
             <SecretsPanel
                 key={target}
                 target={target}

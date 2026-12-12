@@ -73,6 +73,7 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
                 workspace::claim(&mut tx,&mid,name,"repo",Some(&a.uid)).await?;
                 sqlx::query("INSERT INTO repos(mission,name,remote,branch,connection,upstream) VALUES($1,$2,$3,$4,$5,$6)").bind(&mid).bind(name).bind(field(r,"remote")?).bind(field(r,"branch")?).bind(cid).bind(upstream).execute(&mut *tx).await?;
             }
+            skills::replace(app,&mut tx,a,&mid,d,true).await?;
             tx.commit().await?;Ok(json!({"id":mid,"thread":tid}))
         }
         "mission.list"=>{
@@ -98,6 +99,7 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
                     if changed.rows_affected()!=1 { bail!("Only the known creator can change privacy. Remove other members before making a mission private"); }
                 }
                 sqlx::query("UPDATE missions SET title=COALESCE($2,title),description=COALESCE($3,description),status=COALESCE($4,status) WHERE id=$1").bind(&mid).bind(d["title"].as_str()).bind(d["description"].as_str()).bind(d["status"].as_str()).execute(&mut *tx).await?;
+                skills::replace(app,&mut tx,a,&mid,d,false).await?;
                 tx.commit().await?;
                 let _=app.events.send(mid.clone());
             }
@@ -106,14 +108,20 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
             m["read_only_repos"]=rows(db,"SELECT to_jsonb(r) FROM repo_details r WHERE mission=$1 AND read_only ORDER BY remote",&[&mid]).await?;
             m["git_requests"]=routing::pending(app,&mid).await?;
             m["folders"]=workspace::folders(app,&mid).await?;
+            m["skills"]=skills::attached(app,a,&mid).await?;
             m["threads"]=rows(db,"SELECT to_jsonb(t) FROM threads t WHERE mission=$1 AND NOT ephemeral AND NOT archived AND (kind!='working' OR EXISTS(SELECT 1 FROM missions m WHERE m.id=$1 AND m.kind='mission')) ORDER BY (kind='main') DESC,created DESC",&[&mid]).await?;
             Ok(m)
         }
         "people.list"=>rows(db,"SELECT jsonb_build_object('id',id,'name',name,'kind',kind,'owner',owner,'admin',admin) FROM people ORDER BY name",&[]).await,
         "agent.list" =>rows(db,"SELECT to_jsonb(a)||jsonb_build_object('introduce',can_introduce($1,id)) FROM agents a WHERE can_discover($1,id) ORDER BY name",&[&a.uid]).await,
-        "agent.show"=>one(db,"SELECT to_jsonb(a) FROM agents a WHERE (id=$1 OR name=$1) AND can_discover($2,id)",&[field(d,"agent")?,&a.uid]).await,
+        "agent.show"=>{
+            let mut agent=one(db,"SELECT to_jsonb(a) FROM agents a WHERE (id=$1 OR name=$1) AND can_discover($2,id)",&[field(d,"agent")?,&a.uid]).await?;
+            agent["skills"]=skills::attached(app,a,field(&agent,"id")?).await?;
+            Ok(agent)
+        }
         "agent.create" => {
             let aid = id("a");
+            let mut tx = db.begin().await?;
             sqlx::query("INSERT INTO agents(id,name,instructions,model,creator,private,effort) VALUES($1,$2,$3,$4,$5,$6,$7)")
                 .bind(&aid)
                 .bind(slug(field(d, "name")?)?)
@@ -122,10 +130,13 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
                 .bind(&a.uid)
                 .bind(d["private"] == true)
                 .bind(agent_effort(d)?.unwrap_or("medium"))
-                .execute(db).await?;
+                .execute(&mut *tx).await?;
+            skills::replace(app, &mut tx, a, &aid, d, true).await?;
+            tx.commit().await?;
             Ok(json!({"id":aid}))
         }
         "agent.update" => {
+            let mut tx = db.begin().await?;
             let aid: String = sqlx::query_scalar(
                 "UPDATE agents SET revision=revision+CASE WHEN $2::text IS NULL THEN 0 ELSE 1 END,instructions=coalesce($2,instructions),model=coalesce($3,model),effort=coalesce($4,effort)
                  WHERE (id=$1 OR name=$1) AND (creator=$5 OR $6) RETURNING id",
@@ -136,7 +147,9 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
             .bind(agent_effort(d)?)
             .bind(&a.uid)
             .bind(a.owner || a.admin)
-            .fetch_optional(db).await?.ok_or_else(|| anyhow::anyhow!("Access denied"))?;
+            .fetch_optional(&mut *tx).await?.ok_or_else(|| anyhow::anyhow!("Access denied"))?;
+            skills::replace(app, &mut tx, a, &aid, d, false).await?;
+            tx.commit().await?;
             Ok(json!({"id":aid}))
         }
         "member.list"=>{

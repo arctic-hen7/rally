@@ -19,6 +19,7 @@ import { FolderListEditor, FolderPicker } from './folders';
 import { api, confirmMembershipChange, type Data } from './api';
 import type { Field, Form } from './forms';
 import { ModelFields } from './models';
+import { SkillPicker } from './skills';
 
 const MarkdownField = lazy(() => import('./markdown-editor'));
 
@@ -196,6 +197,17 @@ function EditorField({
                     model={data.model ?? ''}
                     effort={data.effort ?? ''}
                     change={(model, effort) => setData((current) => ({ ...current, model, effort }))}
+                />
+            );
+        case 'skills':
+            return (
+                <SkillPicker
+                    label={label}
+                    skills={field.skills ?? []}
+                    value={value || []}
+                    attached={form.initial?.skills ?? []}
+                    confirmed={!!data.confirm_skills}
+                    change={(next) => setData((current) => ({ ...current, ...next }))}
                 />
             );
         case 'checkbox':

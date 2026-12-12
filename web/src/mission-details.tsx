@@ -9,6 +9,7 @@ import { Actions, Button, IconButton } from './components/controls';
 import { FieldError, Panel, PanelBody, PanelHeader, Section } from './components/layout';
 import { kindOf, nounsFor } from './place';
 import { MissionFolders } from './folders';
+import { SkillsSection } from './skills';
 
 // Settings for the open mission, workspace or bot chat and its current conversation
 export function MissionDetails({
@@ -321,32 +322,13 @@ export function MissionDetails({
                 {kind === 'mission' && (
                     <AgentAccess key={m.id} origin={m.id} {...resources} label="mission" />
                 )}
-                <Section title="Skills">
-                    <Button
-                        onClick={() =>
-                            edit({
-                                title: 'Attach skill',
-                                op: 'skill.attach',
-                                initial: { target: m.id },
-                                fields: [
-                                    choice('skill', 'Skill', options(all.skills)),
-                                    {
-                                        key: 'confirm',
-                                        type: 'checkbox',
-                                        label: 'Share this private skill and its secrets with everyone here',
-                                        when: 'skill',
-                                        values: all.skills
-                                            .filter((s: any) => s.private)
-                                            .map((s: any) => s.id),
-                                        required: true,
-                                    },
-                                ],
-                            })
-                        }
-                    >
-                        Attach skill
-                    </Button>
-                </Section>
+                <SkillsSection
+                    attached={m.skills}
+                    all={all.skills}
+                    op="mission.update"
+                    target={{ mission: m.id }}
+                    edit={edit}
+                />
                 <SecretsPanel target={m.id} />
                 {kind !== 'bot' && (
                     <Section title="Local workspace">

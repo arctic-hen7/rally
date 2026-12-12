@@ -22,6 +22,7 @@ import { Avatar } from './components/identity';
 import { botFor, newPlaceForm } from './place';
 import { placePath } from './route';
 import { effortAfter, type Model } from './models';
+import { attachedSkills, skillsField, SkillsSection, type Skill } from './skills';
 
 // Agents are most often used by talking to them, so link straight to that
 function BotChatLink({ agent, data, edit }: any) {
@@ -48,10 +49,11 @@ const skillFields = [
     required('description', 'Description'),
     required('body', 'Instructions', 'markdown'),
 ];
-const roleFields = (models: Model[]) => [
+const roleFields = (models: Model[], skills: Skill[], attached?: Skill[]) => [
     required('name', 'Agent handle'),
     { key: 'model', label: 'Model', type: 'model', models },
     { key: 'instructions', label: 'Agent instructions', type: 'area' },
+    skillsField(skills, attached),
 ];
 export const routineFields = [
     required('name', 'Routine name'),
@@ -93,13 +95,23 @@ export function Manage({ page, data, edit, act, user, revision, refresh }: any) 
         };
     }, [page, selected, revision]);
     const preferred = (data.models.find((m: Model) => m.default) ?? data.models[0])?.id ?? '';
+    const manager = details && (details.creator === user.id || user.owner || user.admin);
+    const agentSkills = page === 'Agents' && details && (
+        <SkillsSection
+            attached={details.skills}
+            all={data.skills}
+            op="agent.update"
+            target={{ agent: details.id }}
+            edit={manager ? edit : undefined}
+        />
+    );
     const add = () => {
         if (page === 'Agents')
             edit({
                 title: 'New agent',
                 op: 'agent.create',
                 fields: [
-                    ...roleFields(data.models),
+                    ...roleFields(data.models, data.skills),
                     { key: 'private', label: 'Make this agent private', type: 'checkbox' },
                 ],
                 initial: { model: preferred, effort: effortAfter(data.models, preferred, 'medium') },
@@ -252,14 +264,22 @@ export function Manage({ page, data, edit, act, user, revision, refresh }: any) 
                                     <Section title="Agent instructions">
                                         <Body text={details.instructions} />
                                     </Section>
-                                    {(details.creator === user.id || user.owner || user.admin) && (
+                                    {manager && (
                                         <Button
                                             onClick={() =>
                                                 edit({
                                                     title: 'Edit agent',
                                                     op: 'agent.update',
-                                                    initial: { ...details, agent: selected },
-                                                    fields: roleFields(data.models).slice(1),
+                                                    initial: {
+                                                        ...details,
+                                                        ...attachedSkills(details.skills),
+                                                        agent: selected,
+                                                    },
+                                                    fields: roleFields(
+                                                        data.models,
+                                                        data.skills,
+                                                        details.skills,
+                                                    ).slice(1),
                                                 })
                                             }
                                         >
@@ -476,15 +496,19 @@ export function Manage({ page, data, edit, act, user, revision, refresh }: any) 
                                 </>
                             )}
                             {['Agents', 'Skills'].includes(page) &&
-                                (details.creator === user.id || user.admin || user.owner) && (
+                                (manager ? (
                                     <ResourceAccess
                                         key={details.id}
                                         resource={details}
                                         kind={page === 'Skills' ? 'skill' : 'agent'}
                                         data={data}
                                         refresh={refresh}
-                                    />
-                                )}
+                                    >
+                                        {agentSkills}
+                                    </ResourceAccess>
+                                ) : (
+                                    agentSkills
+                                ))}
                         </PanelBody>
                     </Panel>
                 )}

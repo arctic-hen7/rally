@@ -1,5 +1,6 @@
 import type { Data } from './api';
 import type { Model } from './models';
+import type { Skill } from './skills';
 
 export type Field = {
     key: string;
@@ -12,6 +13,7 @@ export type Field = {
     required?: boolean;
     options?: { value: string; label: string }[];
     models?: Model[];
+    skills?: Skill[];
     // Names already used in the field's scope, such as a mission's checkout directories
     taken?: string[];
 };

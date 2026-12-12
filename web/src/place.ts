@@ -1,5 +1,6 @@
 import { choice, type Form, options, required } from './forms';
 import type { Data } from './api';
+import { skillsField } from './skills';
 
 // A place is where conversations happen: a mission, a workspace of chats, or a
 // long-running bot chat. Everything that varies by kind is described here.
@@ -63,6 +64,7 @@ export function newPlaceForm(kind: Kind, all: Data, initial: Data = {}): Form {
                         ]
                       : []),
                   { key: 'repos', label: 'Repositories', type: 'repositories' },
+                  skillsField(all.skills),
                   { key: 'description', label: 'Description', type: 'area' },
                   { key: 'private', label: 'Private', type: 'checkbox' },
               ];

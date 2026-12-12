@@ -68,6 +68,13 @@ def secrets_and_access(s):
         "name": "Manage scheduler attachments", "role": "mission-manager", "target": private,
     })["token"]
     s.req("skill.attach", {"target": "@scheduler", "skill": skill, "confirm": True}, manage_agent)
+    # Agent forms choose skills, and an unconfirmed private skill leaves nothing behind
+    planner = {"name": "planner", "model": "test", "skills": [skill]}
+    s.req("agent.create", planner, denied=True)
+    planner = s.req("agent.create", dict(planner, confirm_skills=True))["id"]
+    assert [x["id"] for x in s.req("agent.show", {"agent": planner})["skills"]] == [skill]
+    s.req("agent.update", {"agent": planner, "skills": []})
+    assert s.req("agent.show", {"agent": planner})["skills"] == []
     s.req("resource.privacy", {"target": private, "private": False}, denied=True)
     s.req("resource.privacy", {"target": private, "private": False, "confirm": True})
     s.req("resource.privacy", {"target": private, "private": True})

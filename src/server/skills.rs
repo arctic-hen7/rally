@@ -1,7 +1,7 @@
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rally_teams::slug;
-use sqlx::{Postgres, Transaction};
+use sqlx::{PgConnection, Postgres, Transaction};
 use std::path::{Component, Path};
 use tokio::process::Command;
 
@@ -244,7 +244,7 @@ pub async fn attachment_target(app: &App, a: &Actor, reference: &str) -> Result<
 
 pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
     match op{
-        "skill.list"=>rows(&app.db,"SELECT to_jsonb(s)-'files'-'body' FROM skills s WHERE can_discover($1,id) ORDER BY name",&[&a.uid]).await,
+        "skill.list"=>rows(&app.db,"SELECT to_jsonb(s)-'files'-'body'||jsonb_build_object('introduce',can_introduce($1,id)) FROM skills s WHERE can_discover($1,id) ORDER BY name",&[&a.uid]).await,
         "skill.show"=>one(&app.db,&format!("SELECT {DETAILS} FROM skills s WHERE (id=$1 OR name=$1) AND can_discover($2,id)"),&[field(d,"skill")?,&a.uid]).await,
         "skill.bundle"=>{
             let mid=mission(app,a,field(d,"mission")?).await?;
@@ -298,19 +298,92 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
             if result.rows_affected()==0{bail!("Edit imported skills in Git, or check ownership");}
             Ok(json!({"ok":true}))
         }
-        "skill.attach"|"skill.detach"=>{
-            let target=field(d,"target")?;
-            let sid:String=sqlx::query_scalar("SELECT id FROM skills WHERE id=$1 OR name=$1").bind(field(d,"skill")?).fetch_one(&app.db).await?;
-            if op=="skill.attach"{
-                let private:Option<bool>=sqlx::query_scalar("SELECT private FROM skills WHERE id=$1 AND can_introduce($2,id)").bind(&sid).bind(&a.uid).fetch_optional(&app.db).await?;
-                if private.is_none(){bail!("Access denied");}
-                if private==Some(true) && d["confirm"]!=true {bail!("Confirm that everyone with access to the target can use this private skill and any secrets it has");}
-            }
-            execute(&app.db,if op=="skill.attach"{"INSERT INTO attachments VALUES($1,$2) ON CONFLICT DO NOTHING"}else{"DELETE FROM attachments WHERE skill=$1 AND target=$2"},&[&sid,target]).await?;
+        "skill.attach"=>{
+            attach(&mut *app.db.acquire().await?,a,field(d,"skill")?,field(d,"target")?,d["confirm"]==true).await?;
+            Ok(json!({"ok":true}))
+        }
+        "skill.detach"=>{
+            detach(&mut *app.db.acquire().await?,field(d,"skill")?,field(d,"target")?).await?;
             Ok(json!({"ok":true}))
         }
         _=>bail!("Unknown skill operation")
     }
+}
+
+/// Attaches a skill by name or ID. A private skill shares itself and its secrets with everyone who
+/// can use the target, so it needs the caller's confirmation.
+async fn attach(
+    db: &mut PgConnection,
+    a: &Actor,
+    skill: &str,
+    target: &str,
+    confirm: bool,
+) -> Result<String> {
+    let (sid, private): (String, bool) = sqlx::query_as("SELECT id,private FROM skills WHERE (id=$1 OR name=$1) AND can_introduce($2,id) ORDER BY (id=$1) DESC LIMIT 1")
+        .bind(skill).bind(&a.uid).fetch_optional(&mut *db).await?.ok_or_else(|| anyhow::anyhow!("Access denied"))?;
+    if private && !confirm {
+        bail!(
+            "Confirm that everyone with access to the target can use this private skill and any secrets it has"
+        );
+    }
+    sqlx::query("INSERT INTO attachments VALUES($1,$2) ON CONFLICT DO NOTHING")
+        .bind(&sid)
+        .bind(target)
+        .execute(db)
+        .await?;
+    Ok(sid)
+}
+
+async fn detach(db: &mut PgConnection, skill: &str, target: &str) -> Result<()> {
+    sqlx::query("DELETE FROM attachments WHERE target=$2 AND skill IN (SELECT id FROM skills WHERE id=$1 OR name=$1)").bind(skill).bind(target).execute(db).await?;
+    Ok(())
+}
+
+/// The skills attached to an agent or mission that the actor can see
+pub async fn attached(app: &App, a: &Actor, target: &str) -> Result<Value> {
+    rows(&app.db,"SELECT jsonb_build_object('id',s.id,'name',s.name,'description',s.description,'private',s.private) FROM attachments t JOIN skills s ON s.id=t.skill WHERE t.target=$1 AND can_discover($2,s.id) ORDER BY s.name",&[target,&a.uid]).await
+}
+
+/// Replaces a target's skills with the list its create or edit form submits. Skills the actor
+/// can't see stay attached. Creating the target already authorises attaching skills to it.
+pub async fn replace(
+    app: &App,
+    db: &mut PgConnection,
+    a: &Actor,
+    target: &str,
+    d: &Value,
+    created: bool,
+) -> Result<()> {
+    let Some(list) = d.get("skills") else {
+        return Ok(());
+    };
+    let wanted: Vec<&str> = list
+        .as_array()
+        .and_then(|list| list.iter().map(Value::as_str).collect())
+        .ok_or_else(|| anyhow::anyhow!("Expected a skill list"))?;
+    let current: Vec<String> = sqlx::query_scalar(
+        "SELECT skill FROM attachments WHERE target=$1 AND can_discover($2,skill)",
+    )
+    .bind(target)
+    .bind(&a.uid)
+    .fetch_all(&mut *db)
+    .await?;
+    let mut kept = Vec::new();
+    for skill in wanted {
+        if current.iter().any(|sid| sid == skill) {
+            kept.push(skill.to_owned());
+            continue;
+        }
+        if !created {
+            policy::require(app, a, "skill.attach", target).await?;
+        }
+        kept.push(attach(db, a, skill, target, d["confirm_skills"] == true).await?);
+    }
+    for sid in current.iter().filter(|sid| !kept.contains(sid)) {
+        policy::require(app, a, "skill.detach", target).await?;
+        detach(db, sid, target).await?;
+    }
+    Ok(())
 }
 
 pub async fn bundle(app: &App, mid: &str, agent: &str) -> Result<Value> {
