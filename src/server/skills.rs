@@ -7,6 +7,13 @@ use tokio::process::Command;
 
 pub const RALLY_SKILL: &str = include_str!("../../runtime/skills/rally/SKILL.md");
 
+/// A skill's details, with a warning when an imported directory has no root `SKILL.md`. Its nested
+/// skills reach only harnesses that discover skills recursively.
+const DETAILS: &str = "to_jsonb(s)-'files'||jsonb_strip_nulls(jsonb_build_object('warning',\
+    CASE WHEN s.remote IS NOT NULL AND NOT s.files ? 'SKILL.md' THEN 'This directory has no \
+    SKILL.md at its root. Codex finds the skills nested in it, but Claude Code only loads \
+    top-level skills, so local Claude sessions won''t see them.' END))";
+
 pub fn relative(s: &str) -> Result<&str> {
     if s.is_empty()
         || !Path::new(s)
@@ -146,7 +153,10 @@ async fn fetch_snapshot(
     };
     let listing = String::from_utf8(git(&dir, &[], &["ls-tree", "-r", "-z", &tree]).await?)?;
     let mut bundle = json!({});
-    let mut body = String::new();
+    // A directory is one skill with SKILL.md at its root, or a collection of nested skills,
+    // which harnesses such as Codex discover recursively
+    let mut body = None;
+    let mut nested = vec![];
     let mut size = 0_usize;
     for row in listing.split('\0').filter(|s| !s.is_empty()) {
         let (meta, path) = row
@@ -168,30 +178,39 @@ async fn fetch_snapshot(
         }
         let data = git(&dir, &[], &["cat-file", "blob", object]).await?;
         if path == "SKILL.md" {
-            body = String::from_utf8(data.clone())?;
+            body = Some(String::from_utf8(data.clone())?);
+        } else if let Some(parent) = path.strip_suffix("/SKILL.md") {
+            let name = frontmatter(&String::from_utf8_lossy(&data))["name"]
+                .as_str()
+                .map(str::to_owned);
+            nested.push(name.unwrap_or_else(|| parent.rsplit('/').next().unwrap().to_owned()));
         }
         bundle[path] = json!({"data":STANDARD.encode(data),"executable":mode=="100755"});
     }
-    if body.is_empty() {
-        bail!("The selected Git directory requires SKILL.md");
-    }
-    let description = body
-        .strip_prefix("---\n")
-        .and_then(|s| s.split_once("\n---"))
-        .and_then(|(meta, _)| serde_yaml_ng::from_str::<Value>(meta).ok())
-        .and_then(|v| v["description"].as_str().map(str::to_owned))
-        .unwrap_or_default();
+    let description = match &body {
+        Some(body) => opt(&frontmatter(body), "description").to_owned(),
+        None if nested.is_empty() => bail!("The selected Git directory contains no SKILL.md"),
+        None => format!("Skills: {}", nested.join(", ")),
+    };
     sqlx::query(
         "UPDATE skills SET body=$2,revision=$3,files=$4,description=$5,sync_error=NULL,last_fetch=now() WHERE id=$1 AND NOT git_paused",
     )
     .bind(sid)
-    .bind(body)
+    .bind(body.unwrap_or_default())
     .bind(rev)
     .bind(bundle)
     .bind(description)
     .execute(&mut **tx)
     .await?;
     Ok(())
+}
+
+/// The YAML frontmatter of a `SKILL.md`, or null without one.
+fn frontmatter(text: &str) -> Value {
+    text.strip_prefix("---\n")
+        .and_then(|s| s.split_once("\n---"))
+        .and_then(|(meta, _)| serde_yaml_ng::from_str(meta).ok())
+        .unwrap_or(Value::Null)
 }
 
 pub async fn refresh(app: &App) -> Result<()> {
@@ -226,7 +245,7 @@ pub async fn attachment_target(app: &App, a: &Actor, reference: &str) -> Result<
 pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
     match op{
         "skill.list"=>rows(&app.db,"SELECT to_jsonb(s)-'files'-'body' FROM skills s WHERE can_discover($1,id) ORDER BY name",&[&a.uid]).await,
-        "skill.show"=>one(&app.db,"SELECT to_jsonb(s)-'files' FROM skills s WHERE (id=$1 OR name=$1) AND can_discover($2,id)",&[field(d,"skill")?,&a.uid]).await,
+        "skill.show"=>one(&app.db,&format!("SELECT {DETAILS} FROM skills s WHERE (id=$1 OR name=$1) AND can_discover($2,id)"),&[field(d,"skill")?,&a.uid]).await,
         "skill.bundle"=>{
             let mid=mission(app,a,field(d,"mission")?).await?;
             bundle(app,&mid,"").await
@@ -251,7 +270,12 @@ pub async fn call(app: &App, a: &Actor, op: &str, d: &Value) -> Result<Value> {
                 return Err(error);
             }
             tx.commit().await?;
-            Ok(json!({"id":sid}))
+            let mut created=json!({"id":sid});
+            if op=="skill.import"
+                && let Some(warning)=one(&app.db,&format!("SELECT {DETAILS} FROM skills s WHERE id=$1"),&[&sid]).await?.get("warning"){
+                created["warning"]=warning.clone();
+            }
+            Ok(created)
         }
         "skill.reconnect"=>{
             let sid=field(d,"skill")?;
@@ -294,13 +318,16 @@ pub async fn bundle(app: &App, mid: &str, agent: &str) -> Result<Value> {
         json!({"rally":{"SKILL.md":{"data":STANDARD.encode(RALLY_SKILL),"executable":false}}});
     for row in sqlx::query("SELECT DISTINCT s.id,s.name,s.body,s.files,s.remote,s.description FROM skills s JOIN attachments t ON t.skill=s.id WHERE t.target=$1 OR t.target=$2").bind(mid).bind(agent).fetch_all(&app.db).await?{
         let name:&str=row.get("name");let mut files:Value=row.get("files");
-        let mut body:String=row.get("body");
-        let description:&str=row.get("description");
-        if row.get::<Option<String>,_>("remote").is_none() && !description.is_empty() {
-            let meta=serde_yaml_ng::to_string(&json!({"name":name,"description":description}))?;
-            body=format!("---\n{meta}---\n\n{body}");
+        // Imported skills carry their own files; Rally writes an authored skill's SKILL.md
+        if row.get::<Option<String>,_>("remote").is_none() {
+            let mut body:String=row.get("body");
+            let description:&str=row.get("description");
+            if !description.is_empty() {
+                let meta=serde_yaml_ng::to_string(&json!({"name":name,"description":description}))?;
+                body=format!("---\n{meta}---\n\n{body}");
+            }
+            files["SKILL.md"]=json!({"data":STANDARD.encode(body),"executable":false});
         }
-        files["SKILL.md"]=json!({"data":STANDARD.encode(body),"executable":false});
         result[name]=files;
     }
     if !agent.is_empty()

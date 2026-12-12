@@ -711,6 +711,35 @@ class Suite:
             "Continuous import stalled",
             70,
         )
+        # A shared directory of nested skills imports whole, without a SKILL.md of its own
+        for path, name in [("review", "review"), ("ops/deploy", "deploy")]:
+            (dev / "team-skills" / path).mkdir(parents=True)
+            (dev / "team-skills" / path / "SKILL.md").write_text(
+                f"---\nname: {name}\ndescription: Team {name}\n---\nFollow the {name} checklist.\n"
+            )
+        (dev / "team-skills/README.md").write_text("Shared skills\n")
+        (dev / "no-skills").mkdir()
+        (dev / "no-skills/notes.md").write_text("Not a skill\n")
+        self.git(dev, "add", ".")
+        self.git(dev, "commit", "-m", "Share team skills")
+        self.git(dev, "push")
+        source = {"remote": url, "ref": "main", "connection": self.git_connection}
+        imported = self.req(
+            "skill.import", dict(source, name="team-skills", path="team-skills")
+        )
+        team = imported["id"]
+        assert "no SKILL.md at its root" in imported["warning"], imported
+        shown = self.req("skill.show", {"skill": team})
+        assert shown["description"] == "Skills: deploy, review" and shown["body"] == ""
+        assert shown["warning"] == imported["warning"]
+        assert "warning" not in self.req("skill.show", {"skill": sk})
+        self.req("skill.attach", {"skill": team, "target": self.mid})
+        files = self.req("skill.bundle", {"mission": self.mid})["team-skills"]
+        assert sorted(files) == ["README.md", "ops/deploy/SKILL.md", "review/SKILL.md"]
+        refused = self.req(
+            "skill.import", dict(source, name="no-skills", path="no-skills"), denied=True
+        )
+        assert "contains no SKILL.md" in refused["error"], refused
         self.cli(
             "config",
             "set",

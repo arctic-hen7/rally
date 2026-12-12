@@ -870,6 +870,9 @@ pub fn main() -> Result<()> {
             client.api(&op, &d)?
         }
     };
+    if let Some(warning) = result["warning"].as_str() {
+        eprintln!("Warning: {warning}");
+    }
     print_result(&result, as_json)
 }
 fn warn_http(value: &str) {

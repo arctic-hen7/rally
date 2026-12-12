@@ -9,6 +9,7 @@ import { IconButton, Actions, Button, RowButton, buttonClasses } from './compone
 import {
     FieldError,
     Collection,
+    Notice,
     Section,
     Page,
     Panel,
@@ -270,6 +271,7 @@ export function Manage({ page, data, edit, act, user, revision, refresh }: any) 
                                 <>
                                     <Section title="Skill">
                                         <p>{details.description}</p>
+                                        {details.warning && <Notice tone="warning">{details.warning}</Notice>}
                                         <Body text={details.body} />
                                     </Section>
                                     {details.remote ? (
