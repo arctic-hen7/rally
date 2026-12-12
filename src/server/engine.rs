@@ -301,11 +301,29 @@ pub fn command(app: &App, worker: &Worker, program: &str, args: &[&str]) -> Resu
     for mount in &worker.mounts {
         c.args(["--volume", &mount.volume(&host_path)?]);
     }
-    for (key, value) in env {
-        c.env(key, value).args(["--env", key]);
-    }
+    pass_env(&mut c, env);
     c.arg(runtime_image()).arg(program).args(args);
     Ok(c)
+}
+
+/// Passes `env` to the container. Values travel through the Podman client's environment, which
+/// keeps secrets off its command line. Variables the client reads for itself would reconfigure
+/// it, so their values, which are paths and targets rather than secrets, go on the command line.
+fn pass_env<'a>(c: &mut Command, env: impl IntoIterator<Item = &'a (String, String)>) {
+    let client_reads = |key: &str| {
+        matches!(
+            key,
+            "HOME" | "PATH" | "TMPDIR" | "CONTAINER_HOST" | "CONTAINER_CONNECTION"
+        ) || key.starts_with("XDG_")
+            || key.starts_with("CONTAINERS_")
+    };
+    for (key, value) in env {
+        if client_reads(key) {
+            c.arg("--env").arg(format!("{key}={value}"));
+        } else {
+            c.env(key, value).args(["--env", key]);
+        }
+    }
 }
 
 pub async fn output(mut cmd: Command) -> Result<String> {
@@ -346,6 +364,39 @@ pub async fn finish(mut child: tokio::process::Child, name: Option<&str>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_engine_client_keeps_its_own_environment() {
+        let env = [
+            ("HOME", "/session"),
+            ("XDG_CONFIG_HOME", "/session/.config"),
+            ("CONTAINER_HOST", "unix:///agent.sock"),
+            ("PROVIDER_TOKEN", "secret"),
+        ]
+        .map(|(k, v)| (k.to_owned(), v.to_owned()));
+        let mut c = Command::new("podman");
+        pass_env(&mut c, &env);
+        let c = c.as_std();
+        let args: Vec<_> = c.get_args().map(|a| a.to_str().unwrap()).collect();
+        assert_eq!(
+            args,
+            [
+                "--env",
+                "HOME=/session",
+                "--env",
+                "XDG_CONFIG_HOME=/session/.config",
+                "--env",
+                "CONTAINER_HOST=unix:///agent.sock",
+                "--env",
+                "PROVIDER_TOKEN"
+            ]
+        );
+        let set: Vec<_> = c
+            .get_envs()
+            .map(|(k, v)| (k.to_str().unwrap(), v.and_then(|v| v.to_str())))
+            .collect();
+        assert_eq!(set, [("PROVIDER_TOKEN", Some("secret"))]);
+    }
 
     #[test]
     fn each_role_receives_its_own_settings() {
